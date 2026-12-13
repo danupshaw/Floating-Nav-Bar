@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2 — development candidate
+
+v0.2.2 — Individual button spacing, horizontal/vertical nudges and manual percentage placement. Shared scroll event routing with independent per-bar visibility controllers: always visible, hide during scrolling, or hide down/show up. Legacy hideOnScroll preferences remain supported. No legacy opacity helpers or Card-mod classes required. Development candidate; real-device and numbered Marketplace release checks pending.
+
+- 68 configuration and visibility assertions passed; real browser tests pending.
+
 ## 0.2.1 — development candidate
 
 v0.2.1 — Responsive global defaults with copy between screen sizes; live sticky/pinnable preview; independent corners, border edges, width modes, height, button distribution and sizing; clearer shared/custom settings and conditional visibility; backup downloads, file import and non-destructive preset merge. Save permissions are enforced by Home Assistant rather than a client-side administrator flag. Existing saved bars and buttons remain intact.

@@ -1,8 +1,8 @@
 # Floating Nav Bar
 
-**v0.2.1 — Navigation Management Center (development candidate)**
+**v0.2.2 — Navigation Management Center (development candidate)**
 
-v0.2.1 — Responsive global defaults with copy between screen sizes; live sticky/pinnable preview; independent corners, border edges, width modes, height, button distribution and sizing; clearer shared/custom settings and conditional visibility; backup downloads, file import and non-destructive preset merge. Save permissions are enforced by Home Assistant rather than a client-side administrator flag. Existing saved bars and buttons remain intact.
+v0.2.2 — Individual button spacing, horizontal/vertical nudges and manual percentage placement. Shared scroll event routing with independent per-bar visibility controllers: always visible, hide during scrolling, or hide down/show up. Legacy hideOnScroll preferences remain supported. No legacy opacity helpers or Card-mod classes required. Development candidate; real-device and numbered Marketplace release checks pending.
 
 Development candidate. Live rendering, persistence, populated upgrade, and numbered Marketplace release checks remain pending.
 
@@ -41,6 +41,12 @@ Choose Global defaults → Settings for screen → All, Mobile, Tablet or Deskto
 
 Open Backup & restore to download settings as JSON, load a file or paste JSON. Merge presets adds only missing bar/button identifiers; it does not overwrite existing entries. Restore backup replaces the unsaved draft; Save changes is required to persist either operation. Keep personal preset files private. Button conditional visibility is optional: leave the entity blank to always display the button. A required state controls when it appears.
 
+## Button placement and scrolling
+
+In Nav Bars, open Individual button placement & appearance. Set space before/after (pixels), horizontal/vertical adjustment (pixels) or relative button width. For exact positions select Manual percentage placement in Appearance and set each button's horizontal percentage (0–100). Unspecified manual positions are evenly spaced. Avoid overlapping controls; actual Bubble Card layout must be verified on the target screen.
+
+In Appearance & animation or screen-specific settings, choose Scroll visibility behavior: Always visible, Hide while scrolling, or Hide down, show up. The idle delay controls return timing; inline bars always remain visible. Legacy hideOnScroll booleans are interpreted at their original configuration scope. Scroll listeners are shared, reference-counted and rediscovered across open dashboard shadow roots. Hidden bars are inert and do not intercept pointer events. Reduced-motion CSS remains active. No legacy opacity sensor, helper, scroll resource or Card-mod class is needed; existing legacy resources are not removed.
+
 ## Add a bar
 
 ```yaml
@@ -61,7 +67,7 @@ Settings are stored in the existing Lovelace dashboard. Active bars read shared 
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.1 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.2 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## Status, tests and roadmap
 

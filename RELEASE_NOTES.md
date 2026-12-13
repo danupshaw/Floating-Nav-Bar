@@ -1,5 +1,5 @@
-# Release notes — v0.2.1
+# Release notes — v0.2.2
 
-v0.2.1 — Responsive global defaults with copy between screen sizes; live sticky/pinnable preview; independent corners, border edges, width modes, height, button distribution and sizing; clearer shared/custom settings and conditional visibility; backup downloads, file import and non-destructive preset merge. Save permissions are enforced by Home Assistant rather than a client-side administrator flag. Existing saved bars and buttons remain intact.
+v0.2.2 — Individual button spacing, horizontal/vertical nudges and manual percentage placement. Shared scroll event routing with independent per-bar visibility controllers: always visible, hide during scrolling, or hide down/show up. Legacy hideOnScroll preferences remain supported. No legacy opacity helpers or Card-mod classes required. Development candidate; real-device and numbered Marketplace release checks pending.
 
-39 configuration assertions passed; JavaScript syntax passed. Live tests, tag and release publication, Marketplace version verification pending. No HA configuration writes performed.
+68 configuration and visibility assertions passed; JavaScript syntax passed. No live Home Assistant writes. Browser/Companion app regression, populated upgrade and numbered Marketplace release verification pending.

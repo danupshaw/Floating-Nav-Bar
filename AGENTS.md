@@ -15,3 +15,7 @@ For every Marketplace release, including hotfixes, put a short, user-facing summ
 ## Installation-independent identity acceptance criterion
 
 Never hardcode installation-specific entity IDs, device IDs, area IDs, device names or private dashboard paths in distributable code or defaults. Use supported discovery/registries and durable user settings; stable identity takes priority over mutable names. Test fresh installation, renamed/reused IDs, new devices and preference preservation. Never publish personal configuration archives. Maintain the MIT license and the approved disclaimer. Report unverified live checks as pending.
+
+## Scroll visibility standard
+
+Floating Nav Bar owns visibility, opacity, transforms, and interaction gating through one shared scroll event engine with independent per-bar state. Never require legacy opacity helpers, Card-mod classes, or dashboard-specific CSS. Preserve settings and test top/bottom parity, independent modes, nested scrolling, navigation cleanup, configuration changes, dialogs, reduced motion and mobile/desktop behavior before verified release. Do not automatically remove legacy components.

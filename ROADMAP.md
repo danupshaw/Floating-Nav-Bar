@@ -1,5 +1,10 @@
 # Roadmap
 
+## 0.2.2 — visibility and placement reliability
+- Shared scroll routing, independent visibility state, signed scroll deltas, configurable return delay, listener cleanup and legacy migration.
+- Individual placement, spacing and offsets; verify Bubble Card layout in desktop and iOS.
+- Regression tests for matching top/bottom behavior, independent settings, direction, timers and configuration changes. Live nested containers, dialogs, refresh, navigation, orientation and reduced-motion checks remain required.
+
 ## 0.2.1
 - Screen defaults, copying, pinned previews, detailed formatting, clearer inheritance and backup controls.
 - Verify actual Bubble Card distribution/spacing, fixed positioning, live saving and migration on mobile and desktop.
