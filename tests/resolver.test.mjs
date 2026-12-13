@@ -48,4 +48,13 @@ assert.throws(()=>applySettingsSave({views:[]},legacy,migrated));
 assert.equal(bindIdentity({visibleWhen:{entity:"binary_sensor.old",registryId:"id",state:"on"}},[{id:"id",entity_id:"binary_sensor.new"}]).visibleWhen.entity,"binary_sensor.new");
 delete migrated.bars.custom;
 assert.equal(resolve(migrated,{bar_id:"custom"}).visible,false);
-console.log("32 configuration assertions passed");
+
+
+assert.equal(resolve({screenDefaults:{mobile:{width:350},desktop:{width:900}}},{},390).width,350);
+assert.equal(resolve({screenDefaults:{mobile:{width:350}}},{overrides:{width:450}},390).width,450);
+assert.equal(resolve({appearance:{radius:10}},{},390).radiusTL,10);
+assert.equal(resolve({appearance:{borderWidth:0,borderTop:1}},{},390).borderBottom,0);
+assert.equal(resolve({appearance:{widthMode:"full"}},{},390).widthMode,"full");
+assert.equal(resolve({profiles:{old:{buttons:["overview"]}}},{profile:"old"},390).items.length,1);
+assert.equal(bindIdentity({entity:"light.old",entityRegistryId:"id",hold_action:{action:"perform-action",target:{entity_id:"light.old"}}},[{id:"id",entity_id:"light.new"}]).hold_action.target.entity_id,"light.new");
+console.log("39 configuration assertions passed");

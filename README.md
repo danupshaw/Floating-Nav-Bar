@@ -1,8 +1,10 @@
 # Floating Nav Bar
 
-**v0.2.0 — Navigation Management Center (development candidate)**
+**v0.2.1 — Navigation Management Center (development candidate)**
 
-v0.2.0 — Navigation Management Center. Open your existing Floating Nav Bar settings dashboard directly (no card editor). Create, duplicate, rename and delete independent bars; configure mobile/tablet/desktop visibility and behavior; manage shared buttons and global, bar and screen settings; preview and save changes. Existing legacy profiles are retained and converted to stable bar identifiers on explicit save. No dashboard recreation is required. Development candidate: live save, rendering, upgrade and numbered Marketplace release verification pending.
+v0.2.1 — Responsive global defaults with copy between screen sizes; live sticky/pinnable preview; independent corners, border edges, width modes, height, button distribution and sizing; clearer shared/custom settings and conditional visibility; backup downloads, file import and non-destructive preset merge. Save permissions are enforced by Home Assistant rather than a client-side administrator flag. Existing saved bars and buttons remain intact.
+
+Development candidate. Live rendering, persistence, populated upgrade, and numbered Marketplace release checks remain pending.
 
 A reusable Home Assistant frontend card powered by Bubble Card. Configure shared navigation, device shortcuts, floating or inline bars, and responsive behavior from one directly usable dashboard panel.
 
@@ -27,9 +29,17 @@ Requires Home Assistant 2026.11+ for Marketplace and Bubble Card (development ta
 - **Buttons:** shared catalog, icon/label, entity selection, state colors, spin, conditional visibility and tap/hold/double-tap actions. Advanced action objects can be entered as JSON. Device entity selection attempts to bind the stable registry ID; unresolved new bindings disable dependent actions. Existing unbound legacy entries remain as saved until explicitly reselected.
 - **Global defaults:** opacity, colors, border, blur, width, spacing, icon size, labels, transition timing, scroll sensitivity and editable screen-width breakpoints.
 - **Import/export:** copy or import settings JSON. Imports remain drafts until Save.
-- **Save changes:** explicit admin-only dashboard save through Home Assistant's Lovelace WebSocket API. Reads fresh dashboard configuration, checks for conflicting settings changes, changes only the single settings card, saves and rereads for verification. Reload/discard retrieves the saved copy. This is not an atomic multi-user compare-and-swap; avoid editing the same dashboard concurrently.
+- **Save changes:** explicit dashboard save (permissions enforced by Home Assistant) through Home Assistant's Lovelace WebSocket API. Reads fresh dashboard configuration, checks for conflicting settings changes, changes only the single settings card, saves and rereads for verification. Reload/discard retrieves the saved copy. This is not an atomic multi-user compare-and-swap; avoid editing the same dashboard concurrently.
 
 The existing settings card becomes the panel automatically when the updated JavaScript loads. It does not automatically create a dashboard or register a new sidebar integration. No dashboard editor is needed after initial placement.
+
+## Screen defaults and live preview
+
+Choose Global defaults → Settings for screen → All, Mobile, Tablet or Desktop. Use Customize to set a value, or Use shared setting to inherit it. Copy settings from another screen to reuse its appearance and animation values. The sticky preview can also be pinned to float while editing. Preview is illustrative, not a live device control.
+
+## Backup and presets
+
+Open Backup & restore to download settings as JSON, load a file or paste JSON. Merge presets adds only missing bar/button identifiers; it does not overwrite existing entries. Restore backup replaces the unsaved draft; Save changes is required to persist either operation. Keep personal preset files private. Button conditional visibility is optional: leave the entity blank to always display the button. A required state controls when it appears.
 
 ## Add a bar
 
@@ -41,7 +51,7 @@ settings_dashboard: floating-nav-settings
 
 Use the generated YAML from the panel for newly created bars. For a custom settings dashboard path, keep its generated settings_dashboard value. Old profile-based YAML still resolves the same legacy profile ID. Top, bottom, desktop_top and desktop_bottom remain available as initial bars. Additional legacy profiles are migrated unchanged. The selected bar's screen rules use browser viewport width, not device model or user-agent.
 
-Settings precedence: factory appearance/motion → global defaults → bar → selected screen → instance overrides. Shared buttons → bar/screen button overrides → instance button_overrides. The panel supports shared button visibility conditions; advanced JSON allows screen button lists and additional supported configuration. Existing HA card visibility conditions remain in effect, so remove obsolete conditions if you want the new internal responsive controls to determine visibility.
+Settings precedence: factory appearance/motion → global defaults → global screen defaults → bar → selected screen → instance overrides. Shared buttons → bar/screen button overrides → instance button_overrides. The panel supports shared button visibility conditions; advanced JSON allows screen button lists and additional supported configuration. Existing HA card visibility conditions remain in effect, so remove obsolete conditions if you want the new internal responsive controls to determine visibility.
 
 ## Settings and safety
 
@@ -51,11 +61,11 @@ Settings are stored in the existing Lovelace dashboard. Active bars read shared 
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.0 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.1 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## Status, tests and roadmap
 
-Run `node --check floating-nav-bar.js` and `node tests/resolver.test.mjs`. See [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md). Configuration assertions cover legacy migration, identity, responsive rules, inheritance and conflict detection. Live admin save, actual rendering, mobile/desktop layout, browser performance, action propagation, and populated upgrade tests remain pending. Settings changes are not validated in a live browser by these unit tests. Advanced button positioning/grouping, dedicated per-device visibility, automatic sidebar registration and richer previews are future work. No numbered release or Marketplace live update is claimed until verified.
+Run `node --check floating-nav-bar.js` and `node tests/resolver.test.mjs`. See [CHANGELOG.md](CHANGELOG.md), [ROADMAP.md](ROADMAP.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md). Configuration assertions cover legacy migration, identity, responsive rules, inheritance and conflict detection. Live admin save, actual rendering, mobile/desktop layout, browser performance, action propagation, and populated upgrade tests remain pending. Settings changes are not validated in a live browser by these unit tests. Advanced button grouping, dedicated per-device visibility, automatic sidebar registration and richer previews are future work. No numbered release or Marketplace live update is claimed until verified.
 
 ## License and credits
 

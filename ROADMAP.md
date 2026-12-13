@@ -1,5 +1,10 @@
 # Roadmap
 
+## 0.2.1
+- Screen defaults, copying, pinned previews, detailed formatting, clearer inheritance and backup controls.
+- Verify actual Bubble Card distribution/spacing, fixed positioning, live saving and migration on mobile and desktop.
+- Publish numbered prerelease and verify Marketplace version/update notes.
+
 ## 0.2.0
 - Direct management center and independent named responsive bars.
 - Shared button catalog, global and scoped settings, preview, explicit save and import/export.

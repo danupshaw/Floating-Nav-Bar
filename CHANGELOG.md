@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — development candidate
+
+v0.2.1 — Responsive global defaults with copy between screen sizes; live sticky/pinnable preview; independent corners, border edges, width modes, height, button distribution and sizing; clearer shared/custom settings and conditional visibility; backup downloads, file import and non-destructive preset merge. Save permissions are enforced by Home Assistant rather than a client-side administrator flag. Existing saved bars and buttons remain intact.
+
+- 39 configuration assertions and syntax check passed. Live client and release checks pending.
+
 ## 0.2.0 — development candidate
 
 v0.2.0 — Navigation Management Center. Open your existing Floating Nav Bar settings dashboard directly (no card editor). Create, duplicate, rename and delete independent bars; configure mobile/tablet/desktop visibility and behavior; manage shared buttons and global, bar and screen settings; preview and save changes. Existing legacy profiles are retained and converted to stable bar identifiers on explicit save. No dashboard recreation is required. Development candidate: live save, rendering, upgrade and numbered Marketplace release verification pending.
