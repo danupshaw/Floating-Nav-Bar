@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.2.1 — Navigation Management Center */
-const VERSION="0.2.1";
+/* Floating Nav Bar 0.2.2 — Navigation Management Center */
+const VERSION="0.2.2";
 const DEFAULTS={
   "appearance": {
     "width": 510,
@@ -137,12 +137,33 @@ function applySettingsSave(dashboard,baseline,draft){
 }
 function newId(){return globalThis.crypto?.randomUUID?.()||("bar-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));}
 
+
+function scrollMode(o){return o.position==="inline"||o.visible===false||o.missing?"always":(["always","idle","direction"].includes(o.scrollMode)?o.scrollMode:o.hideOnScroll===false?"always":"idle");}
+class VisibilityController{
+ constructor(paint,clock={set:(f,n)=>setTimeout(f,n),clear:t=>clearTimeout(t)}){this.paint=paint;this.clock=clock;this.hidden=false;this.options={};this.distance=0;this.direction=0;this.timer=null;}
+ cancel(){if(this.timer!==null)this.clock.clear(this.timer);this.timer=null;}
+ show(value){if(this.hidden!==value){this.hidden=value;this.paint(value);}}
+ reset(){this.cancel();this.distance=0;this.direction=0;this.show(false);}
+ configure(o,blocked=false){const next={mode:blocked?"always":scrollMode(o),delay:o.idleMs??1500,threshold:o.scrollThreshold??0};if(JSON.stringify(next)!==JSON.stringify(this.options)){this.options=next;this.reset();}}
+ scroll(delta){const {mode,delay,threshold}=this.options;if(mode==="always"||!Number.isFinite(delta)||!delta)return;const direction=Math.sign(delta);if(direction!==this.direction){this.distance=0;this.direction=direction;}this.distance+=Math.abs(delta);if(this.distance<threshold&&!this.hidden)return;
+ if(mode==="direction"){if(direction>0){this.cancel();this.show(true);}else if(this.hidden&&this.timer===null)this.timer=this.clock.set(()=>{this.timer=null;this.show(false);},delay);return;}
+ this.show(true);this.cancel();this.timer=this.clock.set(()=>{this.timer=null;this.distance=0;this.show(false);},delay);
+ }
+ dispose(){this.reset();}
+}
+function scrollDelta(previous,current){return Number.isFinite(previous)&&Number.isFinite(current)?current-previous:0;}
+function buttonPlacement(b){
+ const bound=(v,min,max,def=0)=>typeof v==="number"&&Number.isFinite(v)?Math.max(min,Math.min(max,v)):def;
+ return {before:bound(b.spaceBefore,0,160),after:bound(b.spaceAfter,0,160),x:bound(b.offsetX,-100,100),y:bound(b.offsetY,-50,50),anchor:typeof b.anchorPercent==="number"?bound(b.anchorPercent,0,100):null};
+}
+function placementCSS(b,manual){const p=buttonPlacement(b);return (manual&&p.anchor!==null?"position:absolute!important;left:"+p.anchor+"%!important;top:50%!important;translate:-50% -50%;":"")+"margin-inline-start:"+p.before+"px!important;margin-inline-end:"+p.after+"px!important;transform:translate("+p.x+"px,"+p.y+"px)!important;";}
+
 function resolve(settings={},config={},width=1024) {
  const p=chooseBar(settings,config,width);
- const x={...DEFAULTS.appearance,...DEFAULTS.motion,...settings.appearance,...settings.motion,...settings.screenDefaults?.[p.screen],...p,...config.overrides};
+ const layers=[DEFAULTS.appearance,DEFAULTS.motion,settings.appearance,settings.motion,settings.screenDefaults?.[p.screen],p,config.overrides];const x=Object.assign({},...layers.filter(Boolean));for(const layer of layers){if(!layer)continue;if(Object.hasOwn(layer,"scrollMode"))x.scrollMode=layer.scrollMode;else if(Object.hasOwn(layer,"hideOnScroll"))x.scrollMode=layer.hideOnScroll===false?"always":"idle";}x.scrollMode=scrollMode(x);
  const n=(key,min,max,fallback)=>x[key]=Number.isFinite(Number(x[key]))?Math.min(max,Math.max(min,Number(x[key]))):fallback;
  for(const [k,a,b,c] of [["width",100,2400,510],["opacity",0,1,1],["hiddenOpacity",0,1,0],["backgroundOpacity",0,1,.92],["radius",0,80,24],["padding",0,32,3],["gap",0,40,4],["iconSize",12,64,23],["buttonHeight",28,100,40],["hideMs",0,5000,250],["showMs",0,5000,400],["idleMs",100,10000,1500],["slidePx",0,300,60],["offset",0,400,0],["reserve",0,300,52]])n(k,a,b,c);
- n("xOffset",-400,400,0);n("borderWidth",0,12,1);for(const k of ["radiusTL","radiusTR","radiusBR","radiusBL"])n(k,0,100,x.radius);for(const k of ["borderTop","borderRight","borderBottom","borderLeft"])n(k,0,12,x.borderWidth);n("height",0,180,0);n("edgeMargin",0,60,6);n("buttonPadding",0,30,0);if(!["full","fixed","content"].includes(x.widthMode))x.widthMode="fixed";if(!["start","center","end","space-evenly","space-between","space-around"].includes(x.distribution))x.distribution="space-evenly";n("blur",0,40,0);n("scrollThreshold",0,100,0);
+ n("xOffset",-400,400,0);n("borderWidth",0,12,1);for(const k of ["radiusTL","radiusTR","radiusBR","radiusBL"])n(k,0,100,x.radius);for(const k of ["borderTop","borderRight","borderBottom","borderLeft"])n(k,0,12,x.borderWidth);n("height",0,180,0);n("edgeMargin",0,60,6);n("buttonPadding",0,30,0);if(!["full","fixed","content"].includes(x.widthMode))x.widthMode="fixed";if(!["start","center","end","space-evenly","space-between","space-around","manual"].includes(x.distribution))x.distribution="space-evenly";n("blur",0,40,0);n("scrollThreshold",0,100,0);
  if(!["left","center","right"].includes(x.align))x.align="center";
  if(!["top","bottom","inline"].includes(x.position))x.position="inline";
  if(!["linear","ease","ease-in","ease-out","ease-in-out"].includes(x.easing))x.easing="ease-in-out";
@@ -153,7 +174,7 @@ function resolve(settings={},config={},width=1024) {
  return x;
 }
 function safeButton(b,states,opts,i) {
- const {key,activeColor,inactiveColor,activeState,doorEntity,spinWhenActive,entityRegistryId,doorRegistryId,visibleWhen,iconSize,iconColor,buttonWeight,...raw}=b;
+ const {key,activeColor,inactiveColor,activeState,doorEntity,spinWhenActive,entityRegistryId,doorRegistryId,visibleWhen,iconSize,iconColor,buttonWeight,spaceBefore,spaceAfter,offsetX,offsetY,anchorPercent,...raw}=b;
  const out={tap_action:{action:"none"},hold_action:{action:"none"},double_tap_action:{action:"none"},show_name:opts.showLabels,show_icon:true,force_icon:true,show_background:opts.buttonBackground,state_background:false,...raw,css_class:"fnb-item-"+i,fill_width:true};
  const exists=typeof raw.entity==="string"&&!!states[raw.entity]&&!["unknown","unavailable"].includes(states[raw.entity].state);
  if(!exists&&(raw.entity||entityRegistryId)){delete out.entity;for(const k of ["tap_action","hold_action","double_tap_action"])if(out[k]&&!["navigate","url","none"].includes(out[k].action))out[k]={action:"none"};out.icon=out.icon||"mdi:alert-circle-outline";}
@@ -195,30 +216,35 @@ function settingsStore(path){
  const store={setHass(h){hass=h;},subscribe(fn){subscribers.add(fn);fn(settings,error);if(!timer)timer=setInterval(refresh,30000);refresh();return()=>{subscribers.delete(fn);if(!subscribers.size){clearInterval(timer);timer=null;}}},refresh};
  registry.set(path,store);return store;
 }
-const watchers=new Set(), roots=new Map(), scrollPositions=new WeakMap();let lastScrollEvent;
+
+const watchers=new Set(), roots=new Map(), scrollPositions=new WeakMap(), handledEvents=new WeakSet();
+let discoveryTimer=null;
 function rootChain(el){
- const found=new Set([window,document]);
- let n=el;
+ const found=new Set([window,document]);let n=el;
  while(n){const root=n.getRootNode?.();if(root)found.add(root);n=n.assignedSlot||n.parentNode||(n instanceof ShadowRoot?n.host:null);}
  return found;
 }
+function dashboardRoot(w){let n=w;while(n){if(n.localName==="hui-root"||n.localName==="hui-view")return n;n=n.assignedSlot||n.parentNode||(n instanceof ShadowRoot?n.host:null);}return null;}
+function discover(w){
+ const found=rootChain(w),dashboard=dashboardRoot(w);
+ if(dashboard){const seen=new Set();function visit(node){if(!node||seen.has(node))return;seen.add(node);if(node===w||node.localName==="ha-dialog"||node.localName==="ha-more-info-dialog"||node.getAttribute?.("role")==="dialog")return;if(node.shadowRoot){found.add(node.shadowRoot);visit(node.shadowRoot);}for(const child of node.children||[])visit(child);}visit(dashboard);}
+ return found;
+}
+function syncRoots(w){const next=discover(w),old=w._roots||new Set();for(const root of old)if(!next.has(root))releaseRoot(root);for(const root of next)if(!old.has(root)){const count=roots.get(root)||0;if(!count)root.addEventListener("scroll",scrolled,{capture:true,passive:true});roots.set(root,count+1);}w._roots=next;}
+function releaseRoot(root){const count=(roots.get(root)||1)-1;if(!count){root.removeEventListener("scroll",scrolled,true);roots.delete(root);}else roots.set(root,count);}
 function scrolled(e){
- if(lastScrollEvent===e)return;lastScrollEvent=e;
- const t=e.target;if(t instanceof Element&&[...watchers].some(w=>w.contains(t)||w.shadowRoot?.contains(t)))return;
- const target=(t===document?document.scrollingElement:t)||window;const y=target?.scrollTop??window.scrollY;const old=scrollPositions.get(target);scrollPositions.set(target,y);const delta=old===undefined?Infinity:Math.abs(y-old);if(delta===0)return;
- for(const w of watchers)w.onScroll(delta);
+ if(handledEvents.has(e))return;handledEvents.add(e);
+ const path=e.composedPath?.()||[e.target];if(path.some(n=>n?.localName==="ha-dialog"||n?.localName==="ha-more-info-dialog"||n?.getAttribute?.("role")==="dialog"||watchers.has(n)||n?.localName==="floating-nav-settings"))return;
+ const target=(e.target===document?document.scrollingElement:e.target)||window;
+ const y=target===window?window.scrollY:target.scrollTop;if(!Number.isFinite(y))return;
+ const old=scrollPositions.get(target);scrollPositions.set(target,y);const delta=scrollDelta(old??0,y);if(!delta)return;
+ for(const w of watchers){if(!w.isConnected)continue;const dashboard=dashboardRoot(w);if(dashboard&&target!==window&&target!==document.scrollingElement&&!path.includes(dashboard)&&!w._roots?.has(target.getRootNode?.()))continue;w.onScroll(delta);}
 }
-function register(w){
- if(watchers.has(w))return;
- watchers.add(w);w._roots=rootChain(w);
- for(const root of w._roots){const count=roots.get(root)||0;if(!count)root.addEventListener("scroll",scrolled,{capture:true,passive:true});roots.set(root,count+1);}
-}
-function unregister(w){
- watchers.delete(w);for(const root of w._roots||[]){const count=(roots.get(root)||1)-1;if(!count){root.removeEventListener("scroll",scrolled,true);roots.delete(root);}else roots.set(root,count);}w._roots=null;
-}
+function register(w){if(watchers.has(w))return;watchers.add(w);syncRoots(w);if(!discoveryTimer)discoveryTimer=setInterval(()=>{for(const bar of watchers)if(bar.isConnected)syncRoots(bar);},1000);}
+function unregister(w){watchers.delete(w);for(const root of w._roots||[])releaseRoot(root);w._roots=null;if(!watchers.size&&discoveryTimer!==null){clearInterval(discoveryTimer);discoveryTimer=null;}}
 class FloatingNavBar extends HTMLElement{
  constructor(){
-  super();this.attachShadow({mode:"open"});this._settings={};this._signature="";this._hidden=false;
+  super();this.attachShadow({mode:"open"});this._settings={};this._signature="";this._hidden=false;this.visibilityController=new VisibilityController(v=>{this._hidden=v;this.paint();});
   this.shadowRoot.innerHTML='<style>:host{display:block;min-width:0} .bar{box-sizing:border-box;display:block;min-width:0;pointer-events:auto;isolation:isolate;overflow:visible} .bar.fixed{position:fixed;left:50%;width:calc(100% - 12px);z-index:10} .bar.inline{position:relative;width:100%;margin-inline:auto} .bar[inert]{pointer-events:none} .message{font-size:12px;color:var(--secondary-text-color);padding:4px} @media(prefers-reduced-motion:reduce){.bar{transition:none!important;transform:var(--base-transform)!important}}</style><div class="bar"><div class="message">Loading navigation…</div></div>';
   this.bar=this.shadowRoot.querySelector(".bar");
  }
@@ -227,16 +253,16 @@ class FloatingNavBar extends HTMLElement{
  getCardSize(){return 1;}
  getGridOptions(){return {columns:12,rows:"auto",min_columns:3,min_rows:1};}
  connectedCallback(){this.bind();register(this);this._resize=()=>this.update();window.addEventListener("resize",this._resize,{passive:true});this.update();}
- disconnectedCallback(){window.removeEventListener("resize",this._resize);unregister(this);this.unsubscribe?.();this.unsubscribe=null;clearTimeout(this._idle);this._hidden=false;}
+ disconnectedCallback(){window.removeEventListener("resize",this._resize);unregister(this);this.unsubscribe?.();this.unsubscribe=null;this.visibilityController.dispose();this._hidden=false;this._run=(this._run||0)+1;this._serial=(this._serial||0)+1;}
  bind(){if(!this.config||!this._hass)return;this.unsubscribe?.();this.store=settingsStore(this.config.settings_dashboard||"floating-nav-settings");this.store.setHass(this._hass);this.unsubscribe=this.store.subscribe((s,e)=>{this._settings=s;this._error=e;this.update();});}
  get editing(){return this.config?.preview===true||this._editMode===true;}
- set editMode(v){this._editMode=v;this.setHidden(false);this.update();}
- onScroll(delta=Infinity){if(delta<(this.opts?.scrollThreshold||0)&&!this._hidden)return;if(!this.opts?.hideOnScroll||this.opts.position==="inline"||this.editing||!this.isConnected||this.bar.matches(":focus-within"))return;this.setHidden(true);clearTimeout(this._idle);this._idle=setTimeout(()=>this.setHidden(false),this.opts.idleMs);}
- setHidden(v){this._hidden=!!v;this.paint();}
+ set editMode(v){this._editMode=v;this.visibilityController.reset();this.update();}
+ onScroll(delta){if(!this.isConnected||this.bar.matches(":focus-within"))return;this.visibilityController.scroll(delta);}
+ setHidden(v){this.visibilityController.show(v);}
  paint(){
   const o=this.opts;if(!o)return;
   const visible=o.visible!==false&&!o.missing;this.style.display=visible||this.editing?"block":"none";
-  const fixed=o.position!=="inline"&&!this.editing,hidden=this._hidden&&fixed&&o.hideOnScroll;
+  const fixed=o.position!=="inline"&&!this.editing,hidden=this._hidden&&fixed&&scrollMode(o)!=="always";
   const b=this.bar;b.className="bar "+(fixed?"fixed":"inline");b.style.maxWidth=o.widthMode==="full"?"none":o.width+"px";b.style.width=o.widthMode==="content"?"max-content":fixed?"calc(100% - "+(2*o.edgeMargin)+"px)":"100%";b.style.maxWidth=o.widthMode==="full"?"100%":o.width+"px";b.style.height=o.height?o.height+"px":"";
   b.style.top=fixed&&o.position==="top"?o.offset+"px":"";
   b.style.bottom=fixed&&o.position==="bottom"?"calc("+o.offset+"px + env(safe-area-inset-bottom, 0px))":"";
@@ -248,14 +274,14 @@ class FloatingNavBar extends HTMLElement{
   b.style.transform=fixed?"translate("+base+", "+slide+"px)":"none";
   b.style.opacity=String(hidden?o.hiddenOpacity:o.opacity);
   b.style.transition="opacity "+(hidden?o.hideMs:o.showMs)+"ms "+o.easing+", transform "+(hidden?o.hideMs:o.showMs)+"ms "+o.easing;
-  b.inert=!!hidden;b.setAttribute("aria-hidden",String(hidden));
+  b.inert=!!hidden;b.style.pointerEvents=hidden?"none":"auto";b.setAttribute("aria-hidden",String(hidden));
   const dark=matchMedia("(prefers-color-scheme: dark)").matches;b.style.borderStyle="solid";b.style.borderColor=dark?o.darkBorderColor:o.borderColor;b.style.borderWidth=[o.borderTop,o.borderRight,o.borderBottom,o.borderLeft].map(v=>v+"px").join(" ");b.style.backdropFilter=o.blur?"blur("+o.blur+"px)":"";b.style.borderRadius=[o.radiusTL,o.radiusTR,o.radiusBR,o.radiusBL].map(v=>v+"px").join(" ");b.style.padding=o.padding+"px";
   b.style.background=hexRGBA(matchMedia("(prefers-color-scheme: dark)").matches?o.darkBackground:o.background,dark?o.darkBackgroundOpacity:o.backgroundOpacity);
   this.style.minHeight=fixed?o.reserve+"px":"0";
  }
  async update(){
   if(!this.config||!this._hass||!this.isConnected)return;
-  this.opts=resolve(this._settings,this.config,window.innerWidth);this.paint();
+  this.opts=resolve(this._settings,this.config,window.innerWidth);this.visibilityController.configure(this.opts,this.editing);this.paint();
   const o=this.opts,states=this._hass.states||{};
   const run=this._run=(this._run||0)+1;
   const needsRegistry=o.items.some(b=>b.entityRegistryId||b.doorRegistryId||b.visibleWhen?.registryId);
@@ -268,11 +294,11 @@ class FloatingNavBar extends HTMLElement{
    const sel=".fnb-item-"+i,st=states[b.entity]?.state;
    const valid=c=>typeof c==="string"&&/^#[0-9a-f]{6}$/i.test(c);
    const c=(st===b.activeState?b.activeColor:b.inactiveColor)||b.iconColor;
-   return (Number.isFinite(b.buttonWeight)?sel+" {flex:"+Math.max(.2,Math.min(8,b.buttonWeight))+"!important;}":"")+(valid(c)&&(b.iconColor||st&&!["unavailable","unknown"].includes(st))?sel+" ha-icon {color:"+c+" !important;}":"")+(Number.isFinite(b.iconSize)?sel+" ha-icon {--mdc-icon-size:"+Math.max(12,Math.min(64,b.iconSize))+"px!important;}":"")+(b.spinWhenActive&&st===b.activeState?sel+" ha-icon {animation:fnb-spin 3s linear infinite;}":"")+
+   return sel+" {"+placementCSS(b,o.distribution==="manual")+"}"+(Number.isFinite(b.buttonWeight)?sel+" {flex:"+Math.max(.2,Math.min(8,b.buttonWeight))+"!important;}":"")+(valid(c)&&(b.iconColor||st&&!["unavailable","unknown"].includes(st))?sel+" ha-icon {color:"+c+" !important;}":"")+(Number.isFinite(b.iconSize)?sel+" ha-icon {--mdc-icon-size:"+Math.max(12,Math.min(64,b.iconSize))+"px!important;}":"")+(b.spinWhenActive&&st===b.activeState?sel+" ha-icon {animation:fnb-spin 3s linear infinite;}":"")+
     (b.doorEntity&&states[b.doorEntity]?.state==="on"?sel+" {background-color:#efc340 !important;}":"");
   }).join("\n");
   if(!sub.length){this.child=null;this._signature="";const msg=document.createElement("div");msg.className="message";msg.textContent=o.missing?"Navigation bar not found":"No visible buttons";this.bar.replaceChildren(msg);return;}
-  const bubble={type:"custom:bubble-card",card_type:"sub-buttons",hide_main_background:true,footer_mode:false,card_layout:"normal",sub_button:{main:[],bottom:[{group:sub,buttons_layout:"inline",justify_content:({start:"start",center:"center",end:"end"})[o.distribution]||"fill"}]},styles:"@keyframes fnb-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.bubble-sub-button ha-icon{animation:none!important}} .bubble-sub-button {min-width:0!important;padding-inline:"+o.buttonPadding+"px!important;min-height:"+o.buttonHeight+"px!important;} .bubble-sub-button ha-icon {--mdc-icon-size:"+o.iconSize+"px!important;} .bubble-sub-button-container {justify-content:"+o.distribution+"!important;gap:"+o.gap+"px!important;}\n"+rules};
+  const bubble={type:"custom:bubble-card",card_type:"sub-buttons",hide_main_background:true,footer_mode:false,card_layout:"normal",sub_button:{main:[],bottom:[{group:sub,buttons_layout:"inline",justify_content:({start:"start",center:"center",end:"end",manual:"start"})[o.distribution]||"fill"}]},styles:"@keyframes fnb-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.bubble-sub-button ha-icon{animation:none!important}} .bubble-sub-button {min-width:0!important;padding-inline:"+o.buttonPadding+"px!important;min-height:"+o.buttonHeight+"px!important;} .bubble-sub-button ha-icon {--mdc-icon-size:"+o.iconSize+"px!important;} .bubble-sub-button-container {position:relative;justify-content:"+(o.distribution==="manual"?"start":o.distribution)+"!important;min-height:"+o.buttonHeight+"px;gap:"+o.gap+"px!important;}\n"+rules};
   const sig=JSON.stringify(bubble);
   if(sig===this._signature&&this.child){this.title=this._error?"Global settings unavailable; using last known settings: "+this._error:"Floating Nav Bar "+VERSION;return;}
   const serial=this._serial=(this._serial||0)+1;
@@ -290,7 +316,7 @@ class FloatingNavBar extends HTMLElement{
 }
 const FIELD_GROUPS={
  appearance:[["width","Max width (px)"],["opacity","Visible opacity (0–1)"],["hiddenOpacity","Hidden opacity (0–1)"],["backgroundOpacity","Background opacity (0–1)"],["background","Light background"],["darkBackground","Dark background"],["borderColor","Border color"],["radius","Corner radius (px)"],["padding","Padding (px)"],["gap","Button gap (px)"],["iconSize","Icon size (px)"],["buttonHeight","Button height (px)"],["showLabels","Show labels"],["buttonBackground","Button backgrounds"],["align","Horizontal alignment"],["xOffset","Horizontal offset (px)"]],
- motion:[["hideOnScroll","Hide on scroll"],["hideMs","Hide duration (ms)"],["showMs","Return duration (ms)"],["idleMs","Idle delay (ms)"],["slidePx","Slide distance (px)"],["easing","Easing"]]
+ motion:[["scrollMode","Scroll visibility behavior"],["hideMs","Hide duration (ms)"],["showMs","Return duration (ms)"],["idleMs","Idle delay (ms)"],["slidePx","Slide distance (px)"],["easing","Easing"]]
 };
 
 class FloatingNavSettings extends HTMLElement{
@@ -346,14 +372,14 @@ class FloatingNavSettings extends HTMLElement{
    else{i.type=typeof val==="boolean"?"checkbox":range?"range":typeof val==="number"?"number":"text";if(i.type==="checkbox")i.checked=val;else i.value=val??"";if(i.type==="number")i.step="any";if(range){i.min=range[0];i.max=range[1];i.step=range[2];const out=el("span",l,String(val),"muted");i.oninput=()=>{out.textContent=i.value;fn(Number(i.value));this.dirty();this.drawPreview();};}}
    i.onchange=()=>{fn(i.type==="checkbox"?i.checked:i.type==="number"||i.type==="range"?Number(i.value):i.value);if(!transient)this.dirty();this.drawPreview();};return i;
   };
-  const choice=(k)=>k==="align"?["left","center","right"]:k==="easing"?["linear","ease","ease-in","ease-out","ease-in-out"]:k==="position"?["top","bottom","inline"]:k==="widthMode"?["fixed","full","content"]:k==="distribution"?["start","center","end","space-evenly","space-between","space-around"]:undefined;
-  const range=k=>/opacity/i.test(k)?[0,1,.01]:k==="hideMs"||k==="showMs"?[0,5000,50]:k==="idleMs"?[100,10000,100]:k==="slidePx"?[0,300,5]:k==="gap"?[0,40,1]:k==="radius"?[0,80,1]:k==="padding"?[0,32,1]:k==="iconSize"?[12,64,1]:undefined;
+  const choice=(k)=>k==="align"?["left","center","right"]:k==="easing"?["linear","ease","ease-in","ease-out","ease-in-out"]:k==="position"?["top","bottom","inline"]:k==="widthMode"?["fixed","full","content"]:k==="distribution"?["start","center","end","space-evenly","space-between","space-around",["manual","Manual percentage placement"]]:k==="scrollMode"?[["always","Always visible"],["idle","Hide while scrolling"],["direction","Hide down, show up"]]:undefined;
+  const range=k=>/opacity/i.test(k)?[0,1,.01]:k==="hideMs"||k==="showMs"?[0,5000,50]:k==="idleMs"?[100,10000,100]:k==="slidePx"?[0,300,5]:k==="gap"?[0,40,1]:k==="radius"?[0,80,1]:k==="padding"?[0,32,1]:k==="iconSize"?[12,64,1]:k==="anchorPercent"?[0,100,1]:k==="offsetX"?[-100,100,1]:k==="offsetY"?[-50,50,1]:k==="spaceBefore"||k==="spaceAfter"?[0,160,1]:undefined;
   const extraFields=[["widthMode","Width mode"],["height","Bar height (0 = automatic)"],["edgeMargin","Screen edge margin"],["distribution","Button distribution"],["buttonPadding","Button padding"],["radiusTL","Top left radius"],["radiusTR","Top right radius"],["radiusBR","Bottom right radius"],["radiusBL","Bottom left radius"],["borderTop","Top border"],["borderRight","Right border"],["borderBottom","Bottom border"],["borderLeft","Left border"],["darkBorderColor","Dark border color"],["darkBackgroundOpacity","Dark background opacity"]];const visualFields=[...FIELD_GROUPS.appearance,...extraFields,["borderWidth","Border thickness (px)"],["blur","Background blur (px)"],...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity threshold (px)"]];
-  const baseFields={...DEFAULTS.appearance,...DEFAULTS.motion,borderWidth:1,blur:0,scrollThreshold:0,widthMode:"fixed",height:0,edgeMargin:6,distribution:"space-evenly",buttonPadding:0,radiusTL:24,radiusTR:24,radiusBR:24,radiusBL:24,borderTop:1,borderRight:1,borderBottom:1,borderLeft:1,darkBorderColor:"#610000",darkBackgroundOpacity:.92};
+  const baseFields={...DEFAULTS.appearance,...DEFAULTS.motion,scrollMode:"idle",borderWidth:1,blur:0,scrollThreshold:0,widthMode:"fixed",height:0,edgeMargin:6,distribution:"space-evenly",buttonPadding:0,radiusTL:24,radiusTR:24,radiusBR:24,radiusBL:24,borderTop:1,borderRight:1,borderBottom:1,borderLeft:1,darkBorderColor:"#610000",darkBackgroundOpacity:.92};
   const overrideFields=(p,target,inherited,fields)=>{
    for(const [k,label] of fields){
-    const r=row(p);const inherit=button(r,Object.hasOwn(target,k)?"Use shared setting":"Customize",()=>{if(Object.hasOwn(target,k))delete target[k];else target[k]=inherited[k];this.dirty();this.render();});inherit.title="Customize this value here, or use the shared default: "+label;
-    const val=target[k]??inherited[k]??baseFields[k];const holder=el("div",r,undefined,"grow");const input=field(holder,label,val,v=>target[k]=v,choice(k),range(k));input.disabled=!Object.hasOwn(target,k);
+    const r=row(p);const inherit=button(r,(Object.hasOwn(target,k)||(k==="scrollMode"&&Object.hasOwn(target,"hideOnScroll")))?"Use shared setting":"Customize",()=>{if(Object.hasOwn(target,k)||(k==="scrollMode"&&Object.hasOwn(target,"hideOnScroll"))){delete target[k];if(k==="scrollMode")delete target.hideOnScroll;}else target[k]=inherited[k]??baseFields[k];this.dirty();this.render();});inherit.title="Customize this value here, or use the shared default: "+label;
+    const val=k==="scrollMode"?target.scrollMode??(Object.hasOwn(target,"hideOnScroll")?(target.hideOnScroll?"idle":"always"):inherited.scrollMode??(inherited.hideOnScroll===false?"always":"idle")):target[k]??inherited[k]??baseFields[k];const holder=el("div",r,undefined,"grow");const input=field(holder,label,val,v=>{target[k]=v;if(k==="scrollMode")delete target.hideOnScroll;},choice(k),range(k));input.disabled=!Object.hasOwn(target,k)&&!(k==="scrollMode"&&Object.hasOwn(target,"hideOnScroll"));
    }
   };
   const catalogNow=()=>catalog(this.draft);
@@ -374,8 +400,8 @@ class FloatingNavSettings extends HTMLElement{
     const buttons=block(body,"Buttons & order");buttons.open=true;b.buttons??=[];
     for(let i=0;i<b.buttons.length;i++){const key=b.buttons[i],r=row(buttons);el("span",r,catalogNow()[key]?.name||key,"grow");button(r,"↑",()=>{if(i){[b.buttons[i-1],b.buttons[i]]=[b.buttons[i],b.buttons[i-1]];this.dirty();this.render();}}).disabled=i===0;button(r,"↓",()=>{if(i<b.buttons.length-1){[b.buttons[i+1],b.buttons[i]]=[b.buttons[i],b.buttons[i+1]];this.dirty();this.render();}}).disabled=i===b.buttons.length-1;button(r,"Remove",()=>{b.buttons.splice(i,1);this.dirty();this.render();});}
     const add=row(buttons),sel=el("select",add);for(const [key,value] of Object.entries(catalogNow())){const opt=el("option",sel,value.name||key);opt.value=key;}button(add,"Add button",()=>{if(sel.value){b.buttons.push(sel.value);this.dirty();this.render();}}).disabled=!sel.options.length;
-    const perButton=block(body,"Individual button overrides");
-    for(const key of new Set(b.buttons)){const shared=catalogNow()[key];if(!shared)continue;const d=block(perButton,shared.name||key);const o=(b.buttonOverrides??={})[key]??={};overrideFields(d,o,{...shared,icon:shared.icon||"mdi:gesture-tap",name:shared.name||key,show_name:shared.show_name??this.draft.appearance.showLabels??false,iconSize:shared.iconSize??this.draft.appearance.iconSize??23,iconColor:shared.iconColor||"",show_background:shared.show_background??true,buttonWeight:shared.buttonWeight??1},[["name","Label"],["icon","Icon"],["show_name","Show label"],["iconSize","Icon size"],["iconColor","Icon color"],["show_background","Button background"],["buttonWeight","Relative button width"]]);const t=el("textarea",d);t.rows=3;t.value=JSON.stringify(o,null,2);button(d,"Apply override JSON",()=>{try{const v=JSON.parse(t.value);if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Override object required");if(["entity","entityRegistryId","doorEntity","doorRegistryId","tap_action","hold_action","double_tap_action"].some(k=>Object.hasOwn(v,k)))throw Error("Entity bindings and actions belong in the shared catalog.");b.buttonOverrides[key]=v;this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});}
+    const perButton=block(body,"Individual button placement & appearance");el("p",perButton,"Adjust spacing before or after each button, or nudge it horizontally or vertically. For exact placement, select Manual percentage placement in Appearance and set each button’s horizontal percentage. Avoid overlapping touch targets.");
+    for(const key of new Set(b.buttons)){const shared=catalogNow()[key];if(!shared)continue;const d=block(perButton,shared.name||key);const o=(b.buttonOverrides??={})[key]??={};overrideFields(d,o,{...shared,icon:shared.icon||"mdi:gesture-tap",name:shared.name||key,show_name:shared.show_name??this.draft.appearance.showLabels??false,iconSize:shared.iconSize??this.draft.appearance.iconSize??23,iconColor:shared.iconColor||"",show_background:shared.show_background??true,buttonWeight:shared.buttonWeight??1,spaceBefore:shared.spaceBefore??0,spaceAfter:shared.spaceAfter??0,offsetX:shared.offsetX??0,offsetY:shared.offsetY??0,anchorPercent:shared.anchorPercent??50},[["name","Label"],["icon","Icon"],["show_name","Show label"],["iconSize","Icon size"],["iconColor","Icon color"],["show_background","Button background"],["buttonWeight","Relative button width"],["spaceBefore","Space before (px)"],["spaceAfter","Space after (px)"],["offsetX","Horizontal adjustment (px)"],["offsetY","Vertical adjustment (px)"],["anchorPercent","Manual horizontal position (%)"]]);const t=el("textarea",d);t.rows=3;t.value=JSON.stringify(o,null,2);button(d,"Apply override JSON",()=>{try{const v=JSON.parse(t.value);if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Override object required");if(["entity","entityRegistryId","doorEntity","doorRegistryId","tap_action","hold_action","double_tap_action"].some(k=>Object.hasOwn(v,k)))throw Error("Entity bindings and actions belong in the shared catalog.");b.buttonOverrides[key]=v;this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});}
     const visual=block(body,"Appearance & animation overrides");overrideFields(visual,b,{...baseFields,...this.draft.appearance,...this.draft.motion},visualFields);
     const screens=block(body,"Screen-specific visibility and behavior");screens.open=true;b.screens??={};
     for(const screen of ["mobile","tablet","desktop"]){const d=block(screens,screen[0].toUpperCase()+screen.slice(1));const t=b.screens[screen]??={};field(d,"Visible",t.visible??b.visible??true,v=>t.visible=v);const order=field(d,"Button IDs (comma separated)",(t.buttons||b.buttons||[]).join(", "),v=>t.buttons=v.split(",").map(x=>x.trim()).filter(Boolean));order.title=Object.keys(catalogNow()).join(", ");button(d,"Inherit button order",()=>{delete t.buttons;this.dirty();this.render();});overrideFields(d,t,{...baseFields,...this.draft.appearance,...this.draft.motion,...this.draft.screenDefaults?.[screen],...b,position:b.position||"inline",offset:b.offset??0,reserve:b.reserve??0},[["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"],...visualFields]);button(d,"Reset screen overrides",()=>{delete b.screens[screen];this.dirty();this.render();});}
@@ -403,7 +429,7 @@ class FloatingNavSettings extends HTMLElement{
     button(body,"Delete button",()=>{if(!window.confirm("Remove this button from the shared catalog and all bars?"))return;this.draft.buttons[id]=null;for(const b of Object.values(this.draft.bars)){b.buttons=(b.buttons||[]).filter(k=>k!==id);for(const t of Object.values(b.screens||{}))if(Array.isArray(t.buttons))t.buttons=t.buttons.filter(k=>k!==id);}this._button=null;this.dirty();this.render();},"danger");
    }
   }else if(this._tab==="global"){this.preview=el("div",dock);const screens=["all","mobile","tablet","desktop"];const scope=this._globalScope||"all";field(body,"Settings for screen",scope,v=>{this._globalScope=v;if(v!=="all")this._previewScreen=v;this.render();},screens,undefined,true);if(scope!=="all"){const target=this.draft.screenDefaults[scope]??={};const copy=row(body);const select=el("select",copy);for(const k of screens.filter(k=>k!==scope)){const o=el("option",select,k);o.value=k;}button(copy,"Copy settings from selected screen",()=>{const source=select.value;const effective={...baseFields,...this.draft.appearance,...this.draft.motion,...(this.draft.screenDefaults[source]||{})};this.draft.screenDefaults[scope]=clone(effective);this.dirty();this.render();});const section=block(body,"Screen defaults (all bars inherit these unless customized)");section.open=true;overrideFields(section,target,{...baseFields,...this.draft.appearance,...this.draft.motion},visualFields);this.drawPreview();}else{
-   for(const [section,fields] of [["appearance",[...FIELD_GROUPS.appearance,...extraFields,["borderWidth","Border thickness (px)"],["blur","Blur (px)"]]],["motion",[...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity (px)"]]]]){const d=block(body,section);d.open=true;for(const [k,label] of fields)field(d,label,this.draft[section][k]??baseFields[k],v=>this.draft[section][k]=v,choice(k),range(k));button(d,"Restore "+section+" defaults",()=>{this.draft[section]={};this.dirty();this.render();});}
+   for(const [section,fields] of [["appearance",[...FIELD_GROUPS.appearance,...extraFields,["borderWidth","Border thickness (px)"],["blur","Blur (px)"]]],["motion",[...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity (px)"]]]]){const d=block(body,section);d.open=true;for(const [k,label] of fields)field(d,label,this.draft[section][k]??(k==="scrollMode"&&this.draft[section].hideOnScroll===false?"always":baseFields[k]),v=>{this.draft[section][k]=v;if(k==="scrollMode")delete this.draft[section].hideOnScroll;},choice(k),range(k));button(d,"Restore "+section+" defaults",()=>{this.draft[section]={};this.dirty();this.render();});}
    this.drawPreview();}const bp=block(body,"Screen breakpoints");bp.open=true;field(bp,"Mobile maximum (px)",this.draft.breakpoints.mobileMax,v=>this.draft.breakpoints.mobileMax=v);field(bp,"Tablet maximum (px)",this.draft.breakpoints.tabletMax,v=>this.draft.breakpoints.tabletMax=v);
   }else{
    el("p",body,"Back up your bars and buttons, transfer them to another installation, or restore a previous design. Merge adds new designs without replacing existing ones. Restore replaces the draft only; nothing is saved until you select Save changes.");const t=el("textarea",body);t.rows=16;t.value=JSON.stringify(this.draft,null,2);const upload=el("input",body);upload.type="file";upload.accept=".json,application/json";upload.setAttribute("aria-label","Load preset or backup JSON file");upload.onchange=async()=>{try{const file=upload.files?.[0];if(!file)return;const parsed=JSON.parse(await file.text());if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Settings object required");t.value=JSON.stringify(parsed,null,2);this._status="File loaded. Choose Merge presets or Restore backup.";this.status();}catch(e){this._status="Could not load file: "+e.message;this.status();}};button(body,"Restore backup to draft",()=>{try{const parsed=JSON.parse(t.value);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Settings object required");this.draft=migrateSettings(parsed);this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});button(body,"Merge presets into draft",()=>{try{const parsed=JSON.parse(t.value);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Settings object required");const incoming=parsed.bars?parsed:migrateSettings(parsed);for(const [k,v] of Object.entries(incoming.buttons||{}))if(!Object.hasOwn(this.draft.buttons,k))this.draft.buttons[k]=clone(v);for(const [k,v] of Object.entries(incoming.bars||{}))if(!Object.hasOwn(this.draft.bars,k))this.draft.bars[k]=clone(v);this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});button(body,"Download backup",()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(this.draft,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="floating-nav-settings.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});button(body,"Copy settings JSON",async()=>{try{await navigator.clipboard.writeText(JSON.stringify(this.draft,null,2));this._status="Copied settings";}catch{t.select();this._status="Select and copy settings manually";}this.status();});
@@ -414,8 +440,8 @@ class FloatingNavSettings extends HTMLElement{
   if(!this.preview?.isConnected||!this._selected)return;const bp=this.draft.breakpoints||{},screen=this._previewScreen||"mobile";const w=screen==="mobile"?Math.min(390,Number(bp.mobileMax)||767):screen==="tablet"?(Number(bp.mobileMax)||767)+1:Math.max((Number(bp.tabletMax)||1023)+1,(Number(bp.mobileMax)||767)+2);
   const o=resolve(this.draft,{bar_id:this._selected},w);const dark=matchMedia("(prefers-color-scheme:dark)").matches;this.preview.replaceChildren();const note=document.createElement("div");note.className="muted";note.textContent=o.visible===false?"Hidden on this screen":"Preview · "+o.position+" · "+o.items.length+" buttons";this.preview.append(note);if(o.visible===false)return;
   const bar=document.createElement("div");bar.className="preview";bar.style.cssText="width:"+(o.widthMode==="content"?"max-content":"100%")+";max-width:"+(o.widthMode==="full"?"100%":o.width+"px")+";border-style:solid;border-color:"+(dark?o.darkBorderColor:o.borderColor)+";border-width:"+[o.borderTop,o.borderRight,o.borderBottom,o.borderLeft].map(v=>v+"px").join(" ")+";border-radius:"+[o.radiusTL,o.radiusTR,o.radiusBR,o.radiusBL].map(v=>v+"px").join(" ")+";justify-content:"+o.distribution+";padding:"+o.padding+"px;gap:"+o.gap+"px;background:"+hexRGBA(matchMedia("(prefers-color-scheme:dark)").matches?o.darkBackground:o.background,dark?o.darkBackgroundOpacity:o.backgroundOpacity)+";opacity:"+o.opacity+";min-height:"+(o.height||o.buttonHeight)+"px";
-  for(const b of o.items){const item=document.createElement("div");item.className="preview-item";if(Number.isFinite(b.buttonWeight))item.style.flex=String(b.buttonWeight);item.style.color=b.iconColor||"var(--primary-text-color)";const icon=document.createElement("ha-icon");icon.icon=b.icon||"mdi:gesture-tap";icon.style.setProperty("--mdc-icon-size",(b.iconSize||o.iconSize)+"px");item.append(icon);if(b.show_name??o.showLabels){const label=document.createElement("span");label.textContent=b.name||b.key;item.append(label);}bar.append(item);}this.preview.append(bar);
-  if(this._simulate){this._simulate=false;if(o.position!=="inline"&&o.hideOnScroll){bar.animate([{opacity:o.opacity,transform:"translateY(0)"},{opacity:o.hiddenOpacity,transform:"translateY("+(o.position==="top"?-o.slidePx:o.slidePx)+"px)"}],{duration:o.hideMs,fill:"forwards"});setTimeout(()=>{if(bar.isConnected)bar.animate([{opacity:o.hiddenOpacity,transform:"translateY("+(o.position==="top"?-o.slidePx:o.slidePx)+"px)"},{opacity:o.opacity,transform:"translateY(0)"}],{duration:o.showMs,fill:"forwards"});},o.hideMs+o.idleMs);}}
+  for(const b of o.items){const item=document.createElement("div");item.className="preview-item";item.style.cssText=placementCSS(b,o.distribution==="manual");bar.style.position="relative";if(o.distribution==="manual")bar.style.justifyContent="start";if(Number.isFinite(b.buttonWeight))item.style.flex=String(b.buttonWeight);item.style.color=b.iconColor||"var(--primary-text-color)";const icon=document.createElement("ha-icon");icon.icon=b.icon||"mdi:gesture-tap";icon.style.setProperty("--mdc-icon-size",(b.iconSize||o.iconSize)+"px");item.append(icon);if(b.show_name??o.showLabels){const label=document.createElement("span");label.textContent=b.name||b.key;item.append(label);}bar.append(item);}this.preview.append(bar);
+  if(this._simulate){this._simulate=false;if(o.position!=="inline"&&scrollMode(o)!=="always"){bar.animate([{opacity:o.opacity,transform:"translateY(0)"},{opacity:o.hiddenOpacity,transform:"translateY("+(o.position==="top"?-o.slidePx:o.slidePx)+"px)"}],{duration:o.hideMs,fill:"forwards"});setTimeout(()=>{if(bar.isConnected)bar.animate([{opacity:o.hiddenOpacity,transform:"translateY("+(o.position==="top"?-o.slidePx:o.slidePx)+"px)"},{opacity:o.opacity,transform:"translateY(0)"}],{duration:o.showMs,fill:"forwards"});},o.hideMs+o.idleMs);}}
  }
 }
 class FloatingNavSettingsEditor extends HTMLElement{
