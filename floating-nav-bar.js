@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.2.0 — Navigation Management Center */
-const VERSION="0.2.0";
+/* Floating Nav Bar 0.2.1 — Navigation Management Center */
+const VERSION="0.2.1";
 const DEFAULTS={
   "appearance": {
     "width": 510,
@@ -107,7 +107,7 @@ function migrateSettings(input={}){
    out.bars[id]={...p,name:p.name||id.replace(/_/g," ").replace(/\b\w/g,x=>x.toUpperCase()),screens:p.screens||{}};
   }
  }
- out.buttons??={};out.appearance??={};out.motion??={};out.breakpoints??={mobileMax:767,tabletMax:1023};
+ out.buttons??={};out.appearance??={};out.motion??={};out.screenDefaults??={};out.breakpoints??={mobileMax:767,tabletMax:1023};
  return out;
 }
 function screenClass(settings,width){
@@ -139,15 +139,15 @@ function newId(){return globalThis.crypto?.randomUUID?.()||("bar-"+Date.now().to
 
 function resolve(settings={},config={},width=1024) {
  const p=chooseBar(settings,config,width);
- const x={...DEFAULTS.appearance,...DEFAULTS.motion,...settings.appearance,...settings.motion,...p,...config.overrides};
+ const x={...DEFAULTS.appearance,...DEFAULTS.motion,...settings.appearance,...settings.motion,...settings.screenDefaults?.[p.screen],...p,...config.overrides};
  const n=(key,min,max,fallback)=>x[key]=Number.isFinite(Number(x[key]))?Math.min(max,Math.max(min,Number(x[key]))):fallback;
  for(const [k,a,b,c] of [["width",100,2400,510],["opacity",0,1,1],["hiddenOpacity",0,1,0],["backgroundOpacity",0,1,.92],["radius",0,80,24],["padding",0,32,3],["gap",0,40,4],["iconSize",12,64,23],["buttonHeight",28,100,40],["hideMs",0,5000,250],["showMs",0,5000,400],["idleMs",100,10000,1500],["slidePx",0,300,60],["offset",0,400,0],["reserve",0,300,52]])n(k,a,b,c);
- n("xOffset",-400,400,0);n("borderWidth",0,12,1);n("blur",0,40,0);n("scrollThreshold",0,100,0);
+ n("xOffset",-400,400,0);n("borderWidth",0,12,1);for(const k of ["radiusTL","radiusTR","radiusBR","radiusBL"])n(k,0,100,x.radius);for(const k of ["borderTop","borderRight","borderBottom","borderLeft"])n(k,0,12,x.borderWidth);n("height",0,180,0);n("edgeMargin",0,60,6);n("buttonPadding",0,30,0);if(!["full","fixed","content"].includes(x.widthMode))x.widthMode="fixed";if(!["start","center","end","space-evenly","space-between","space-around"].includes(x.distribution))x.distribution="space-evenly";n("blur",0,40,0);n("scrollThreshold",0,100,0);
  if(!["left","center","right"].includes(x.align))x.align="center";
  if(!["top","bottom","inline"].includes(x.position))x.position="inline";
  if(!["linear","ease","ease-in","ease-out","ease-in-out"].includes(x.easing))x.easing="ease-in-out";
  const color=(v,f)=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v)?v:f;
- for(const k of ["background","darkBackground","borderColor"])x[k]=color(x[k],DEFAULTS.appearance[k]);
+ for(const k of ["background","darkBackground","borderColor"])x[k]=color(x[k],DEFAULTS.appearance[k]);x.darkBorderColor=color(x.darkBorderColor,x.borderColor);n("darkBackgroundOpacity",0,1,x.backgroundOpacity);
  const buttons=catalog(settings);for(const overrides of [p.buttonOverrides,config.button_overrides])for(const [k,v] of Object.entries(overrides||{}))if(buttons[k])buttons[k]={...buttons[k],...v};
  x.items=(Array.isArray(x.buttons)?x.buttons:[]).filter(k=>typeof k==="string"&&buttons[k]).map(k=>({key:k,...buttons[k]}));
  return x;
@@ -236,11 +236,11 @@ class FloatingNavBar extends HTMLElement{
   const o=this.opts;if(!o)return;
   const visible=o.visible!==false&&!o.missing;this.style.display=visible||this.editing?"block":"none";
   const fixed=o.position!=="inline"&&!this.editing,hidden=this._hidden&&fixed&&o.hideOnScroll;
-  const b=this.bar;b.className="bar "+(fixed?"fixed":"inline");b.style.maxWidth=o.width+"px";
+  const b=this.bar;b.className="bar "+(fixed?"fixed":"inline");b.style.maxWidth=o.widthMode==="full"?"none":o.width+"px";b.style.width=o.widthMode==="content"?"max-content":fixed?"calc(100% - "+(2*o.edgeMargin)+"px)":"100%";b.style.height=o.height?o.height+"px":"";
   b.style.top=fixed&&o.position==="top"?o.offset+"px":"";
   b.style.bottom=fixed&&o.position==="bottom"?"calc("+o.offset+"px + env(safe-area-inset-bottom, 0px))":"";
   const align=o.align||"center",base=align==="left"?"0%":align==="right"?"-100%":"-50%";
-  b.style.left=fixed?"calc("+(align==="left"?"6px":align==="right"?"100% - 6px":"50%")+" + "+o.xOffset+"px)":"";
+  b.style.left=fixed?"calc("+(align==="left"?o.edgeMargin+"px":align==="right"?"100% - "+o.edgeMargin+"px":"50%")+" + "+o.xOffset+"px)":"";
   b.style.marginInline=fixed?"":align==="left"?"0 auto":align==="right"?"auto 0":"auto";
   b.style.setProperty("--base-transform",fixed?"translateX("+base+")":"none");
   const slide=hidden?(o.position==="top"?-o.slidePx:o.slidePx):0;
@@ -248,8 +248,8 @@ class FloatingNavBar extends HTMLElement{
   b.style.opacity=String(hidden?o.hiddenOpacity:o.opacity);
   b.style.transition="opacity "+(hidden?o.hideMs:o.showMs)+"ms "+o.easing+", transform "+(hidden?o.hideMs:o.showMs)+"ms "+o.easing;
   b.inert=!!hidden;b.setAttribute("aria-hidden",String(hidden));
-  b.style.border=o.borderWidth+"px solid "+o.borderColor;b.style.backdropFilter=o.blur?"blur("+o.blur+"px)":"";b.style.borderRadius=o.radius+"px";b.style.padding=o.padding+"px";
-  b.style.background=hexRGBA(matchMedia("(prefers-color-scheme: dark)").matches?o.darkBackground:o.background,o.backgroundOpacity);
+  const dark=matchMedia("(prefers-color-scheme: dark)").matches;b.style.borderStyle="solid";b.style.borderColor=dark?o.darkBorderColor:o.borderColor;b.style.borderWidth=[o.borderTop,o.borderRight,o.borderBottom,o.borderLeft].map(v=>v+"px").join(" ");b.style.backdropFilter=o.blur?"blur("+o.blur+"px)":"";b.style.borderRadius=[o.radiusTL,o.radiusTR,o.radiusBR,o.radiusBL].map(v=>v+"px").join(" ");b.style.padding=o.padding+"px";
+  b.style.background=hexRGBA(matchMedia("(prefers-color-scheme: dark)").matches?o.darkBackground:o.background,dark?o.darkBackgroundOpacity:o.backgroundOpacity);
   this.style.minHeight=fixed?o.reserve+"px":"0";
  }
  async update(){
@@ -271,7 +271,7 @@ class FloatingNavBar extends HTMLElement{
     (b.doorEntity&&states[b.doorEntity]?.state==="on"?sel+" {background-color:#efc340 !important;}":"");
   }).join("\n");
   if(!sub.length){this.child=null;this._signature="";const msg=document.createElement("div");msg.className="message";msg.textContent=o.missing?"Navigation bar not found":"No visible buttons";this.bar.replaceChildren(msg);return;}
-  const bubble={type:"custom:bubble-card",card_type:"sub-buttons",hide_main_background:true,footer_mode:false,card_layout:"normal",sub_button:{main:[],bottom:[{group:sub,buttons_layout:"inline",justify_content:"fill"}]},styles:"@keyframes fnb-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.bubble-sub-button ha-icon{animation:none!important}} .bubble-sub-button {min-width:0!important;min-height:"+o.buttonHeight+"px!important;} .bubble-sub-button ha-icon {--mdc-icon-size:"+o.iconSize+"px!important;} .bubble-sub-button-container {gap:"+o.gap+"px!important;}\n"+rules};
+  const bubble={type:"custom:bubble-card",card_type:"sub-buttons",hide_main_background:true,footer_mode:false,card_layout:"normal",sub_button:{main:[],bottom:[{group:sub,buttons_layout:"inline",justify_content:({start:"start",center:"center",end:"end"})[o.distribution]||"fill"}]},styles:"@keyframes fnb-spin{to{transform:rotate(360deg)}} @media(prefers-reduced-motion:reduce){.bubble-sub-button ha-icon{animation:none!important}} .bubble-sub-button {min-width:0!important;padding-inline:"+o.buttonPadding+"px!important;min-height:"+o.buttonHeight+"px!important;} .bubble-sub-button ha-icon {--mdc-icon-size:"+o.iconSize+"px!important;} .bubble-sub-button-container {justify-content:"+o.distribution+"!important;gap:"+o.gap+"px!important;}\n"+rules};
   const sig=JSON.stringify(bubble);
   if(sig===this._signature&&this.child){this.title=this._error?"Global settings unavailable; using last known settings: "+this._error:"Floating Nav Bar "+VERSION;return;}
   const serial=this._serial=(this._serial||0)+1;
@@ -295,7 +295,7 @@ const FIELD_GROUPS={
 class FloatingNavSettings extends HTMLElement{
  constructor(){super();this.attachShadow({mode:"open"});this._tab="bars";this._status="";}
  setConfig(c){this.config=clone(c);if(!this._dirty){this.baseline=clone(c.settings||{});this.draft=migrateSettings(this.baseline);this.render();}}
- set hass(h){const first=!this._hass;this._hass=h;if(first&&this.config)this.render();}
+ set hass(h){const first=!this._hass;this._hass=h;if(first&&this.config)this.render();else this.status();}
  connectedCallback(){if(this.config)this.render();}
  get path(){return this.config?.settings_dashboard||decodeURIComponent(location.pathname.split("/").filter(Boolean)[0]||"floating-nav-settings");}
  getCardSize(){return 10;}
@@ -303,9 +303,9 @@ class FloatingNavSettings extends HTMLElement{
  static getStubConfig(){return {settings:{}};}
  static getConfigElement(){return document.createElement("floating-nav-settings-editor");}
  dirty(){this._dirty=true;this._status="Unsaved changes";this.status();}
- status(){if(this.statusEl)this.statusEl.textContent=this._status||"All changes saved";if(this.saveBtn)this.saveBtn.disabled=!!this._saving||!!this._binding||!this._dirty||!this._hass?.user?.is_admin;}
+ status(){if(this.statusEl)this.statusEl.textContent=this._status||"All changes saved";if(this.saveBtn)this.saveBtn.disabled=!!this._saving||!!this._binding||!this._dirty||this._hass?.user?.is_admin===false;}
  async save(){
-  if(this._saving||this._binding||!this._dirty||!this._hass?.user?.is_admin)return;
+  if(this._saving||this._binding||!this._dirty||this._hass?.user?.is_admin===false)return;
   this._saving=true;this._status="Saving…";this.status();
   try{
    const path=this.path,hass=this._hass,draft=clone(this.draft);
@@ -330,28 +330,28 @@ class FloatingNavSettings extends HTMLElement{
   const root=this.shadowRoot;root.replaceChildren();
   const el=(tag,parent,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;parent?.append(n);return n;};
   el("style",root,":host{display:block}ha-card{padding:18px}h2,h3{margin:0 0 8px}p{margin:6px 0 12px;color:var(--secondary-text-color)}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1}.block{border:1px solid var(--divider-color);border-radius:12px;padding:14px;margin:12px 0}.tab,button{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px 12px;background:var(--secondary-background-color);color:var(--primary-text-color);cursor:pointer}button.active,.primary{background:var(--primary-color);color:var(--text-primary-color,#fff)}button:disabled{opacity:.45;cursor:default}label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}input:not([type=checkbox]),select,textarea{box-sizing:border-box;max-width:60%;min-width:0;padding:7px;border:1px solid var(--divider-color);border-radius:6px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit}input[type=range]{padding:0;flex:1}textarea{max-width:100%;width:100%}details{margin:8px 0}summary{cursor:pointer;font-weight:600;padding:6px 0}.preview{display:flex;align-items:center;justify-content:space-evenly;flex-wrap:nowrap;overflow:hidden;margin:12px auto;box-sizing:border-box}.preview-item{display:flex;align-items:center;justify-content:center;flex-direction:column;min-width:0;text-align:center;font-size:11px}.muted{color:var(--secondary-text-color);font-size:12px}.status{white-space:pre-wrap;font-size:13px}.danger{color:var(--error-color)}@media(max-width:480px){ha-card{padding:12px}label{flex-wrap:wrap}input:not([type=checkbox]),select{max-width:100%}}");
-  const card=el("ha-card",root),head=el("div",card,undefined,"row");el("h2",head,"Floating Nav Bar");el("span",head,"v"+VERSION,"muted");
+  el("style",root,".preview-dock{position:sticky;top:0;z-index:5;background:var(--card-background-color);padding:6px 0}");const card=el("ha-card",root),head=el("div",card,undefined,"row");el("h2",head,"Floating Nav Bar");el("span",head,"v"+VERSION,"muted");
   el("p",card,"Navigation Management Center — configure, preview and save without dashboard edit mode.");
   const tabs=el("div",card,undefined,"row");
   const button=(p,t,fn,cls)=>{const b=el("button",p,t,cls);b.type="button";b.onclick=fn;return b;};
-  for(const [id,name] of [["bars","Nav Bars"],["buttons","Buttons"],["global","Global defaults"],["advanced","Import / export"]])button(tabs,name,()=>{this._tab=id;this.render();},this._tab===id?"active":"");
-  const body=el("div",card);
+  for(const [id,name] of [["bars","Nav Bars"],["buttons","Buttons"],["global","Global defaults"],["advanced","Backup & restore"]])button(tabs,name,()=>{this._tab=id;this.render();},this._tab===id?"active":"");
+  const dock=el("div",card,undefined,"preview-dock");const body=el("div",card);
   const row=p=>el("div",p,undefined,"row");
   const block=(p,title)=>{const d=el("details",p,undefined,"block");el("summary",d,title);return d;};
   const field=(p,title,val,fn,choices,range,transient=false)=>{
    const l=el("label",p);el("span",l,title);
    let i=el(choices?"select":"input",l);
    if(choices){for(const [v,t] of choices.map(x=>Array.isArray(x)?x:[x,x])){const o=el("option",i,t);o.value=v;}i.value=val??"";}
-   else{i.type=typeof val==="boolean"?"checkbox":range?"range":typeof val==="number"?"number":"text";if(i.type==="checkbox")i.checked=val;else i.value=val??"";if(i.type==="number")i.step="any";if(range){i.min=range[0];i.max=range[1];i.step=range[2];const out=el("span",l,String(val),"muted");i.oninput=()=>out.textContent=i.value;}}
+   else{i.type=typeof val==="boolean"?"checkbox":range?"range":typeof val==="number"?"number":"text";if(i.type==="checkbox")i.checked=val;else i.value=val??"";if(i.type==="number")i.step="any";if(range){i.min=range[0];i.max=range[1];i.step=range[2];const out=el("span",l,String(val),"muted");i.oninput=()=>{out.textContent=i.value;fn(Number(i.value));this.dirty();this.drawPreview();};}}
    i.onchange=()=>{fn(i.type==="checkbox"?i.checked:i.type==="number"||i.type==="range"?Number(i.value):i.value);if(!transient)this.dirty();this.drawPreview();};return i;
   };
-  const choice=(k)=>k==="align"?["left","center","right"]:k==="easing"?["linear","ease","ease-in","ease-out","ease-in-out"]:k==="position"?["top","bottom","inline"]:undefined;
+  const choice=(k)=>k==="align"?["left","center","right"]:k==="easing"?["linear","ease","ease-in","ease-out","ease-in-out"]:k==="position"?["top","bottom","inline"]:k==="widthMode"?["fixed","full","content"]:k==="distribution"?["start","center","end","space-evenly","space-between","space-around"]:undefined;
   const range=k=>/opacity/i.test(k)?[0,1,.01]:k==="hideMs"||k==="showMs"?[0,5000,50]:k==="idleMs"?[100,10000,100]:k==="slidePx"?[0,300,5]:k==="gap"?[0,40,1]:k==="radius"?[0,80,1]:k==="padding"?[0,32,1]:k==="iconSize"?[12,64,1]:undefined;
-  const visualFields=[...FIELD_GROUPS.appearance,["borderWidth","Border thickness (px)"],["blur","Background blur (px)"],...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity threshold (px)"]];
-  const baseFields={...DEFAULTS.appearance,...DEFAULTS.motion,borderWidth:1,blur:0,scrollThreshold:0};
+  const extraFields=[["widthMode","Width mode"],["height","Bar height (0 = automatic)"],["edgeMargin","Screen edge margin"],["distribution","Button distribution"],["buttonPadding","Button padding"],["radiusTL","Top left radius"],["radiusTR","Top right radius"],["radiusBR","Bottom right radius"],["radiusBL","Bottom left radius"],["borderTop","Top border"],["borderRight","Right border"],["borderBottom","Bottom border"],["borderLeft","Left border"],["darkBorderColor","Dark border color"],["darkBackgroundOpacity","Dark background opacity"]];const visualFields=[...FIELD_GROUPS.appearance,...extraFields,["borderWidth","Border thickness (px)"],["blur","Background blur (px)"],...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity threshold (px)"]];
+  const baseFields={...DEFAULTS.appearance,...DEFAULTS.motion,borderWidth:1,blur:0,scrollThreshold:0,widthMode:"fixed",height:0,edgeMargin:6,distribution:"space-evenly",buttonPadding:0,radiusTL:24,radiusTR:24,radiusBR:24,radiusBL:24,borderTop:1,borderRight:1,borderBottom:1,borderLeft:1,darkBorderColor:"#610000",darkBackgroundOpacity:.92};
   const overrideFields=(p,target,inherited,fields)=>{
    for(const [k,label] of fields){
-    const r=row(p);const inherit=button(r,Object.hasOwn(target,k)?"Reset":"Override",()=>{if(Object.hasOwn(target,k))delete target[k];else target[k]=inherited[k];this.dirty();this.render();});inherit.title="Inherit or override "+label;
+    const r=row(p);const inherit=button(r,Object.hasOwn(target,k)?"Use shared setting":"Customize",()=>{if(Object.hasOwn(target,k))delete target[k];else target[k]=inherited[k];this.dirty();this.render();});inherit.title="Customize this value here, or use the shared default: "+label;
     const val=target[k]??inherited[k]??baseFields[k];const holder=el("div",r,undefined,"grow");const input=field(holder,label,val,v=>target[k]=v,choice(k),range(k));input.disabled=!Object.hasOwn(target,k);
    }
   };
@@ -368,7 +368,7 @@ class FloatingNavSettings extends HTMLElement{
     const actions=row(body);button(actions,"Duplicate",()=>{const key=newId();this.draft.bars[key]={...clone(b),name:(b.name||id)+" copy"};this._selected=key;this.dirty();this.render();});
     button(actions,"Copy card YAML",async()=>{const yaml="type: custom:floating-nav-bar\nbar_id: "+id+"\nsettings_dashboard: "+this.path+"\n";try{await navigator.clipboard.writeText(yaml);this._status="Card YAML copied";}catch{window.prompt("Copy this card YAML",yaml);this._status="Card YAML shown";}this.status();});
     button(actions,"Delete",()=>{if(!window.confirm("Delete this bar? Existing cards referencing it will no longer render."))return;delete this.draft.bars[id];this._selected=null;this.dirty();this.render();},"danger");
-    const preview=row(body);field(preview,"Preview screen",this._previewScreen||"mobile",v=>{this._previewScreen=v;this.drawPreview();},["mobile","tablet","desktop"],undefined,true);button(preview,"Test hide / return",()=>{this._simulate=true;this.drawPreview();});this.preview=el("div",body);
+    const preview=row(body);field(preview,"Preview screen",this._previewScreen||"mobile",v=>{this._previewScreen=v;this.drawPreview();},["mobile","tablet","desktop"],undefined,true);button(preview,"Test hide / return",()=>{this._simulate=true;this.drawPreview();});this.preview=el("div",dock);
     const p=block(body,"Position & layout");p.open=true;for(const [key,label] of [["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"]])field(p,label,b[key]??(key==="position"?"inline":0),v=>b[key]=v,choice(key));field(p,"Visible",b.visible!==false,v=>b.visible=v);
     const buttons=block(body,"Buttons & order");buttons.open=true;b.buttons??=[];
     for(let i=0;i<b.buttons.length;i++){const key=b.buttons[i],r=row(buttons);el("span",r,catalogNow()[key]?.name||key,"grow");button(r,"↑",()=>{if(i){[b.buttons[i-1],b.buttons[i]]=[b.buttons[i],b.buttons[i-1]];this.dirty();this.render();}}).disabled=i===0;button(r,"↓",()=>{if(i<b.buttons.length-1){[b.buttons[i+1],b.buttons[i]]=[b.buttons[i],b.buttons[i+1]];this.dirty();this.render();}}).disabled=i===b.buttons.length-1;button(r,"Remove",()=>{b.buttons.splice(i,1);this.dirty();this.render();});}
@@ -377,7 +377,7 @@ class FloatingNavSettings extends HTMLElement{
     for(const key of new Set(b.buttons)){const shared=catalogNow()[key];if(!shared)continue;const d=block(perButton,shared.name||key);const o=(b.buttonOverrides??={})[key]??={};overrideFields(d,o,{...shared,icon:shared.icon||"mdi:gesture-tap",name:shared.name||key,show_name:shared.show_name??this.draft.appearance.showLabels??false,iconSize:shared.iconSize??this.draft.appearance.iconSize??23,iconColor:shared.iconColor||"",show_background:shared.show_background??true},[["name","Label"],["icon","Icon"],["show_name","Show label"],["iconSize","Icon size"],["iconColor","Icon color"],["show_background","Button background"]]);const t=el("textarea",d);t.rows=3;t.value=JSON.stringify(o,null,2);button(d,"Apply override JSON",()=>{try{const v=JSON.parse(t.value);if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Override object required");if(["entity","entityRegistryId","doorEntity","doorRegistryId","tap_action","hold_action","double_tap_action"].some(k=>Object.hasOwn(v,k)))throw Error("Entity bindings and actions belong in the shared catalog.");b.buttonOverrides[key]=v;this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});}
     const visual=block(body,"Appearance & animation overrides");overrideFields(visual,b,{...baseFields,...this.draft.appearance,...this.draft.motion},visualFields);
     const screens=block(body,"Screen-specific visibility and behavior");screens.open=true;b.screens??={};
-    for(const screen of ["mobile","tablet","desktop"]){const d=block(screens,screen[0].toUpperCase()+screen.slice(1));const t=b.screens[screen]??={};field(d,"Visible",t.visible??b.visible??true,v=>t.visible=v);const order=field(d,"Button IDs (comma separated)",(t.buttons||b.buttons||[]).join(", "),v=>t.buttons=v.split(",").map(x=>x.trim()).filter(Boolean));order.title=Object.keys(catalogNow()).join(", ");button(d,"Inherit button order",()=>{delete t.buttons;this.dirty();this.render();});overrideFields(d,t,{...baseFields,...this.draft.appearance,...this.draft.motion,...b,position:b.position||"inline",offset:b.offset??0,reserve:b.reserve??0},[["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"],...visualFields]);button(d,"Reset screen overrides",()=>{delete b.screens[screen];this.dirty();this.render();});}
+    for(const screen of ["mobile","tablet","desktop"]){const d=block(screens,screen[0].toUpperCase()+screen.slice(1));const t=b.screens[screen]??={};field(d,"Visible",t.visible??b.visible??true,v=>t.visible=v);const order=field(d,"Button IDs (comma separated)",(t.buttons||b.buttons||[]).join(", "),v=>t.buttons=v.split(",").map(x=>x.trim()).filter(Boolean));order.title=Object.keys(catalogNow()).join(", ");button(d,"Inherit button order",()=>{delete t.buttons;this.dirty();this.render();});overrideFields(d,t,{...baseFields,...this.draft.appearance,...this.draft.motion,...this.draft.screenDefaults?.[screen],...b,position:b.position||"inline",offset:b.offset??0,reserve:b.reserve??0},[["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"],...visualFields]);button(d,"Reset screen overrides",()=>{delete b.screens[screen];this.dirty();this.render();});}
     this.drawPreview();
    }else el("p",body,"Create a navigation bar to begin.");
   }else if(this._tab==="buttons"){
@@ -389,7 +389,7 @@ class FloatingNavSettings extends HTMLElement{
     const entity=field(body,"Entity ID",cur.entity||"",async v=>{write("entity",v);write("entityRegistryId",v?"unresolved":"");if(v&&this._hass){this._binding=(this._binding||0)+1;this.status();const draft=this.draft;try{const entries=await registryEntries(this._hass);const match=entries.find(e=>e.entity_id===v&&e.id);if(this.draft===draft&&draft.buttons[id]?.entity===v){if(match){write("entityRegistryId",match.id);this.dirty();}else{this._status="Entity registry binding unavailable; device actions disabled until resolved.";this.status();}}}finally{this._binding--;this.status();}}});
     const dl=el("datalist",body);dl.id="fnb-entities";for(const key of Object.keys(this._hass?.states||{})){const o=el("option",dl);o.value=key;}entity.setAttribute("list",dl.id);
     field(body,"Stable entity registry ID",cur.entityRegistryId||"",v=>write("entityRegistryId",v));field(body,"Active state",cur.activeState||"on",v=>write("activeState",v));for(const k of ["iconColor","activeColor","inactiveColor"])field(body,k,cur[k]||"",v=>write(k,v));field(body,"Icon size override",cur.iconSize??23,v=>write("iconSize",v));field(body,"Spin when active",cur.spinWhenActive??false,v=>write("spinWhenActive",v));
-    const vis=block(body,"Conditional visibility");field(vis,"Show only when entity",cur.visibleWhen?.entity||"",async v=>{const draft=this.draft;write("visibleWhen",v?{entity:v,state:cur.visibleWhen?.state||"on",registryId:"unresolved"}:null);if(v&&this._hass){this._binding=(this._binding||0)+1;this.status();try{const match=(await registryEntries(this._hass)).find(e=>e.entity_id===v&&e.id);if(this.draft===draft&&draft.buttons[id]?.visibleWhen?.entity===v&&match){write("visibleWhen",{...draft.buttons[id].visibleWhen,registryId:match.id});this.dirty();}}finally{this._binding--;this.status();}}});field(vis,"Required state",cur.visibleWhen?.state||"on",v=>{const current=this.draft.buttons[id]?.visibleWhen||cur.visibleWhen;if(current?.entity)write("visibleWhen",{...current,state:v});});
+    const vis=block(body,"Optional: show button only in a specific state");el("p",vis,"Leave the entity blank to always show this button. Example: show a garage shortcut only while the garage door is open.");field(vis,"Show only when entity",cur.visibleWhen?.entity||"",async v=>{const draft=this.draft;write("visibleWhen",v?{entity:v,state:cur.visibleWhen?.state||"on",registryId:"unresolved"}:null);if(v&&this._hass){this._binding=(this._binding||0)+1;this.status();try{const match=(await registryEntries(this._hass)).find(e=>e.entity_id===v&&e.id);if(this.draft===draft&&draft.buttons[id]?.visibleWhen?.entity===v&&match){write("visibleWhen",{...draft.buttons[id].visibleWhen,registryId:match.id});this.dirty();}}finally{this._binding--;this.status();}}});field(vis,"Required state",cur.visibleWhen?.state||"on",v=>{const current=this.draft.buttons[id]?.visibleWhen||cur.visibleWhen;if(current?.entity)write("visibleWhen",{...current,state:v});});
     const actions=block(body,"Tap, hold & double-tap actions");actions.open=true;
     for(const [k,label] of [["tap_action","Tap"],["hold_action","Hold"],["double_tap_action","Double tap"]]){
      const existing=cur[k]||{action:"none"};const d=block(actions,label);d.open=true;
@@ -401,18 +401,18 @@ class FloatingNavSettings extends HTMLElement{
     }
     button(body,"Delete button",()=>{if(!window.confirm("Remove this button from the shared catalog and all bars?"))return;this.draft.buttons[id]=null;for(const b of Object.values(this.draft.bars)){b.buttons=(b.buttons||[]).filter(k=>k!==id);for(const t of Object.values(b.screens||{}))if(Array.isArray(t.buttons))t.buttons=t.buttons.filter(k=>k!==id);}this._button=null;this.dirty();this.render();},"danger");
    }
-  }else if(this._tab==="global"){
-   for(const [section,fields] of [["appearance",[...FIELD_GROUPS.appearance,["borderWidth","Border thickness (px)"],["blur","Blur (px)"]]],["motion",[...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity (px)"]]]]){const d=block(body,section);d.open=true;for(const [k,label] of fields)field(d,label,this.draft[section][k]??baseFields[k],v=>this.draft[section][k]=v,choice(k),range(k));button(d,"Restore "+section+" defaults",()=>{this.draft[section]={};this.dirty();this.render();});}
-   const bp=block(body,"Screen breakpoints");bp.open=true;field(bp,"Mobile maximum (px)",this.draft.breakpoints.mobileMax,v=>this.draft.breakpoints.mobileMax=v);field(bp,"Tablet maximum (px)",this.draft.breakpoints.tabletMax,v=>this.draft.breakpoints.tabletMax=v);
+  }else if(this._tab==="global"){this.preview=el("div",dock);const screens=["all","mobile","tablet","desktop"];const scope=this._globalScope||"all";field(body,"Settings for screen",scope,v=>{this._globalScope=v;if(v!=="all")this._previewScreen=v;this.render();},screens,undefined,true);if(scope!=="all"){const target=this.draft.screenDefaults[scope]??={};const copy=row(body);const select=el("select",copy);for(const k of screens.filter(k=>k!==scope)){const o=el("option",select,k);o.value=k;}button(copy,"Copy settings from selected screen",()=>{const source=select.value;const effective={...baseFields,...this.draft.appearance,...this.draft.motion,...(this.draft.screenDefaults[source]||{})};this.draft.screenDefaults[scope]=clone(effective);this.dirty();this.render();});const section=block(body,"Screen defaults (all bars inherit these unless customized)");section.open=true;overrideFields(section,target,{...baseFields,...this.draft.appearance,...this.draft.motion},visualFields);this.drawPreview();}else{
+   for(const [section,fields] of [["appearance",[...FIELD_GROUPS.appearance,...extraFields,["borderWidth","Border thickness (px)"],["blur","Blur (px)"]]],["motion",[...FIELD_GROUPS.motion,["scrollThreshold","Scroll sensitivity (px)"]]]]){const d=block(body,section);d.open=true;for(const [k,label] of fields)field(d,label,this.draft[section][k]??baseFields[k],v=>this.draft[section][k]=v,choice(k),range(k));button(d,"Restore "+section+" defaults",()=>{this.draft[section]={};this.dirty();this.render();});}
+   this.drawPreview();}const bp=block(body,"Screen breakpoints");bp.open=true;field(bp,"Mobile maximum (px)",this.draft.breakpoints.mobileMax,v=>this.draft.breakpoints.mobileMax=v);field(bp,"Tablet maximum (px)",this.draft.breakpoints.tabletMax,v=>this.draft.breakpoints.tabletMax=v);
   }else{
-   el("p",body,"Export or import the complete shared settings object. Existing settings are not changed until Save.");const t=el("textarea",body);t.rows=16;t.value=JSON.stringify(this.draft,null,2);button(body,"Apply JSON to draft",()=>{try{const parsed=JSON.parse(t.value);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Settings object required");this.draft=migrateSettings(parsed);this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});button(body,"Copy settings JSON",async()=>{try{await navigator.clipboard.writeText(JSON.stringify(this.draft,null,2));this._status="Copied settings";}catch{t.select();this._status="Select and copy settings manually";}this.status();});
+   el("p",body,"Back up your bars and buttons, transfer them to another installation, or restore a previous design. Merge adds new designs without replacing existing ones. Restore replaces the draft only; nothing is saved until you select Save changes.");const t=el("textarea",body);t.rows=16;t.value=JSON.stringify(this.draft,null,2);button(body,"Restore backup to draft",()=>{try{const parsed=JSON.parse(t.value);if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("Settings object required");this.draft=migrateSettings(parsed);this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});button(body,"Merge presets into draft",()=>{try{const incoming=migrateSettings(JSON.parse(t.value));for(const [k,v] of Object.entries(incoming.buttons))if(!Object.hasOwn(this.draft.buttons,k))this.draft.buttons[k]=clone(v);for(const [k,v] of Object.entries(incoming.bars))if(!Object.hasOwn(this.draft.bars,k))this.draft.bars[k]=clone(v);this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});button(body,"Copy settings JSON",async()=>{try{await navigator.clipboard.writeText(JSON.stringify(this.draft,null,2));this._status="Copied settings";}catch{t.select();this._status="Select and copy settings manually";}this.status();});
   }
-  const footer=row(card);this.saveBtn=button(footer,"Save changes",()=>this.save(),"primary");button(footer,"Reload / discard",()=>this.reload());this.statusEl=el("div",card,undefined,"status");if(!this._hass?.user?.is_admin)this._status="Administrator access required to save settings.";this.status();
+  const footer=row(card);this.saveBtn=button(footer,"Save changes",()=>this.save(),"primary");button(footer,"Reload / discard",()=>this.reload());this.statusEl=el("div",card,undefined,"status");if(this._hass?.user?.is_admin===false)this._status="Home Assistant reports a non-administrator account. Save permissions are enforced by the server.";this.status();
  }
  drawPreview(){
   if(!this.preview?.isConnected||!this._selected)return;const bp=this.draft.breakpoints||{},screen=this._previewScreen||"mobile";const w=screen==="mobile"?Math.min(390,Number(bp.mobileMax)||767):screen==="tablet"?(Number(bp.mobileMax)||767)+1:Math.max((Number(bp.tabletMax)||1023)+1,(Number(bp.mobileMax)||767)+2);
   const o=resolve(this.draft,{bar_id:this._selected},w);this.preview.replaceChildren();const note=document.createElement("div");note.className="muted";note.textContent=o.visible===false?"Hidden on this screen":"Preview · "+o.position+" · "+o.items.length+" buttons";this.preview.append(note);if(o.visible===false)return;
-  const bar=document.createElement("div");bar.className="preview";bar.style.cssText="width:100%;max-width:"+o.width+"px;border:"+o.borderWidth+"px solid "+o.borderColor+";border-radius:"+o.radius+"px;padding:"+o.padding+"px;gap:"+o.gap+"px;background:"+hexRGBA(matchMedia("(prefers-color-scheme:dark)").matches?o.darkBackground:o.background,o.backgroundOpacity)+";opacity:"+o.opacity+";min-height:"+o.buttonHeight+"px";
+  const bar=document.createElement("div");bar.className="preview";bar.style.cssText="width:"+(o.widthMode==="content"?"max-content":"100%")+";max-width:"+(o.widthMode==="full"?"100%":o.width+"px")+";border-style:solid;border-color:"+o.borderColor+";border-width:"+[o.borderTop,o.borderRight,o.borderBottom,o.borderLeft].map(v=>v+"px").join(" ")+";border-radius:"+[o.radiusTL,o.radiusTR,o.radiusBR,o.radiusBL].map(v=>v+"px").join(" ")+";justify-content:"+o.distribution+";padding:"+o.padding+"px;gap:"+o.gap+"px;background:"+hexRGBA(matchMedia("(prefers-color-scheme:dark)").matches?o.darkBackground:o.background,o.backgroundOpacity)+";opacity:"+o.opacity+";min-height:"+o.buttonHeight+"px";
   for(const b of o.items){const item=document.createElement("div");item.className="preview-item";item.style.color=b.iconColor||"var(--primary-text-color)";const icon=document.createElement("ha-icon");icon.icon=b.icon||"mdi:gesture-tap";icon.style.setProperty("--mdc-icon-size",(b.iconSize||o.iconSize)+"px");item.append(icon);if(b.show_name??o.showLabels){const label=document.createElement("span");label.textContent=b.name||b.key;item.append(label);}bar.append(item);}this.preview.append(bar);
   if(this._simulate){this._simulate=false;if(o.position!=="inline"&&o.hideOnScroll){bar.animate([{opacity:o.opacity,transform:"translateY(0)"},{opacity:o.hiddenOpacity,transform:"translateY("+(o.position==="top"?-o.slidePx:o.slidePx)+"px)"}],{duration:o.hideMs,fill:"forwards"});setTimeout(()=>{if(bar.isConnected)bar.animate([{opacity:o.hiddenOpacity,transform:"translateY("+(o.position==="top"?-o.slidePx:o.slidePx)+"px)"},{opacity:o.opacity,transform:"translateY(0)"}],{duration:o.showMs,fill:"forwards"});},o.hideMs+o.idleMs);}}
  }
