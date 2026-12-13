@@ -1,0 +1,32 @@
+type: custom:floating-nav-settings
+settings:
+  appearance:
+    showLabels: true
+  profiles:
+    top:
+      buttons: [overview, energy, settings]
+    bottom:
+      buttons: [overview, energy, settings]
+    desktop_top:
+      buttons: [overview, energy, settings]
+    desktop_bottom:
+      buttons: [overview, energy, settings]
+  buttons:
+    overview:
+      name: Overview
+      icon: mdi:home
+      tap_action:
+        action: navigate
+        navigation_path: /lovelace
+    energy:
+      name: Energy
+      icon: mdi:lightning-bolt
+      tap_action:
+        action: navigate
+        navigation_path: /energy
+    settings:
+      name: Settings
+      icon: mdi:cog
+      tap_action:
+        action: navigate
+        navigation_path: /config

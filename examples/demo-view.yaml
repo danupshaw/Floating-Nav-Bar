@@ -1,0 +1,48 @@
+# Append to existing views, do not replace dashboard.
+- title: Floating Nav Test
+  path: floating-nav-test
+  type: sections
+  max_columns: 1
+  sections:
+    - type: grid
+      cards:
+        - type: custom:floating-nav-bar
+          profile: top
+          visibility:
+            - condition: screen
+              media_query: "(max-width: 767px)"
+        - type: custom:floating-nav-bar
+          profile: desktop_top
+          visibility:
+            - condition: screen
+              media_query: "(min-width: 768px)"
+        - type: markdown
+          content: "## Scroll test 1\nScroll down, stop for two seconds, then scroll up."
+          grid_options:
+            columns: full
+            rows: 5
+        - type: markdown
+          content: "## Scroll test 2\nScroll down, stop for two seconds, then scroll up."
+          grid_options:
+            columns: full
+            rows: 5
+        - type: markdown
+          content: "## Scroll test 3\nScroll down, stop for two seconds, then scroll up."
+          grid_options:
+            columns: full
+            rows: 5
+        - type: markdown
+          content: "## Scroll test 4\nScroll down, stop for two seconds, then scroll up."
+          grid_options:
+            columns: full
+            rows: 5
+        - type: custom:floating-nav-bar
+          profile: bottom
+          visibility:
+            - condition: screen
+              media_query: "(max-width: 767px)"
+        - type: custom:floating-nav-bar
+          profile: desktop_bottom
+          visibility:
+            - condition: screen
+              media_query: "(min-width: 768px)"

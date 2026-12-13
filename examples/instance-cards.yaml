@@ -1,0 +1,23 @@
+type: custom:floating-nav-bar
+profile: top
+visibility:
+  - condition: screen
+    media_query: "(max-width: 767px)"
+---
+type: custom:floating-nav-bar
+profile: desktop_top
+visibility:
+  - condition: screen
+    media_query: "(min-width: 768px)"
+---
+type: custom:floating-nav-bar
+profile: bottom
+visibility:
+  - condition: screen
+    media_query: "(max-width: 767px)"
+---
+type: custom:floating-nav-bar
+profile: desktop_bottom
+visibility:
+  - condition: screen
+    media_query: "(min-width: 768px)"
