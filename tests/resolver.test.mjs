@@ -23,4 +23,4 @@ assert.equal(safeButton({entity:"light.example",tap_action:{action:"navigate",na
 assert.equal(safeButton({entity:"light.example",hold_action:{action:"toggle"}},{},resolve(),0).hold_action.action,"none");
 assert.equal(JSON.stringify(saved),snapshot);
 assert.equal(resolve({...saved,buttons:{...saved.buttons,newDevice:{name:"New",entity:"light.new"}}}).items.length,1);
-console.log("14 configuration assertions passed");
+console.log("15 configuration assertions passed");
