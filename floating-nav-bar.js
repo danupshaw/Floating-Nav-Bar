@@ -122,7 +122,7 @@ function chooseBar(settings,config,width){
  const bar=migrated.bars[id];
  if(!bar)return {name:"Unknown bar",buttons:[],position:"inline",visible:false,missing:true};
  const screen=screenClass(migrated,width);
- return {...bar,...bar.screens?.[screen],screen};
+ const scoped=bar.screens?.[screen]||{};return {...bar,...scoped,buttonOverrides:Object.fromEntries([...new Set([...Object.keys(bar.buttonOverrides||{}),...Object.keys(scoped.buttonOverrides||{})])].map(k=>[k,{...bar.buttonOverrides?.[k],...scoped.buttonOverrides?.[k]}])),screen};
 }
 function findSettingsCards(x){
  const cards=[];
@@ -148,7 +148,7 @@ function resolve(settings={},config={},width=1024) {
  if(!["linear","ease","ease-in","ease-out","ease-in-out"].includes(x.easing))x.easing="ease-in-out";
  const color=(v,f)=>typeof v==="string"&&/^#[0-9a-f]{6}$/i.test(v)?v:f;
  for(const k of ["background","darkBackground","borderColor"])x[k]=color(x[k],DEFAULTS.appearance[k]);
- const buttons=catalog(settings);for(const [k,v] of Object.entries(config.button_overrides||{}))buttons[k]={...buttons[k],...v};
+ const buttons=catalog(settings);for(const overrides of [p.buttonOverrides,config.button_overrides])for(const [k,v] of Object.entries(overrides||{}))if(buttons[k])buttons[k]={...buttons[k],...v};
  x.items=(Array.isArray(x.buttons)?x.buttons:[]).filter(k=>typeof k==="string"&&buttons[k]).map(k=>({key:k,...buttons[k]}));
  return x;
 }
@@ -167,6 +167,7 @@ const registry=new Map();
 const identityCache=new WeakMap();
 function bindIdentity(b,entries){
  const copy={...b};
+ if(b.visibleWhen?.registryId){const e=entries?.find(x=>x.id===b.visibleWhen.registryId);copy.visibleWhen={...b.visibleWhen,entity:e?.entity_id};}
  for(const [stable,mutable] of [["entityRegistryId","entity"],["doorRegistryId","doorEntity"]])if(b[stable]){const e=entries?.find(x=>x.id===b[stable]);copy[mutable]=e?.entity_id;}
  return copy;
 }
@@ -203,7 +204,7 @@ function rootChain(el){
 function scrolled(e){
  if(lastScrollEvent===e)return;lastScrollEvent=e;
  const t=e.target;if(t instanceof Element&&[...watchers].some(w=>w.contains(t)||w.shadowRoot?.contains(t)))return;
- const target=t===document?document.scrollingElement:t;const y=target?.scrollTop??window.scrollY;const old=scrollPositions.get(target);scrollPositions.set(target,y);const delta=old===undefined?Infinity:Math.abs(y-old);if(delta===0)return;
+ const target=(t===document?document.scrollingElement:t)||window;const y=target?.scrollTop??window.scrollY;const old=scrollPositions.get(target);scrollPositions.set(target,y);const delta=old===undefined?Infinity:Math.abs(y-old);if(delta===0)return;
  for(const w of watchers)w.onScroll(delta);
 }
 function register(w){
@@ -256,10 +257,10 @@ class FloatingNavBar extends HTMLElement{
   this.opts=resolve(this._settings,this.config,window.innerWidth);this.paint();
   const o=this.opts,states=this._hass.states||{};
   const run=this._run=(this._run||0)+1;
-  const needsRegistry=o.items.some(b=>b.entityRegistryId||b.doorRegistryId);
+  const needsRegistry=o.items.some(b=>b.entityRegistryId||b.doorRegistryId||b.visibleWhen?.registryId);
   const entries=needsRegistry?await registryEntries(this._hass):[];
   if(run!==this._run||!this.isConnected)return;
-  const items=o.items.map(b=>bindIdentity(b,entries)).filter(b=>!b.visibleWhen||states[b.visibleWhen.entity]?.state===b.visibleWhen.state);
+  const items=o.items.map(b=>bindIdentity(b,entries)).filter(b=>!b.visibleWhen||!!b.visibleWhen.entity&&states[b.visibleWhen.entity]?.state===b.visibleWhen.state);
   const sub=items.map((x,i)=>safeButton(x,states,o,i));
   // Keep CSS templates free of unsafe entity dereferences and user-supplied code.
   const rules=items.map((b,i)=>{
@@ -302,16 +303,16 @@ class FloatingNavSettings extends HTMLElement{
  static getStubConfig(){return {settings:{}};}
  static getConfigElement(){return document.createElement("floating-nav-settings-editor");}
  dirty(){this._dirty=true;this._status="Unsaved changes";this.status();}
- status(){if(this.statusEl)this.statusEl.textContent=this._status||"All changes saved";if(this.saveBtn)this.saveBtn.disabled=!!this._saving||!this._dirty||!this._hass?.user?.is_admin;}
+ status(){if(this.statusEl)this.statusEl.textContent=this._status||"All changes saved";if(this.saveBtn)this.saveBtn.disabled=!!this._saving||!!this._binding||!this._dirty||!this._hass?.user?.is_admin;}
  async save(){
-  if(this._saving||!this._dirty||!this._hass?.user?.is_admin)return;
+  if(this._saving||this._binding||!this._dirty||!this._hass?.user?.is_admin)return;
   this._saving=true;this._status="Saving…";this.status();
   try{
    const path=this.path,hass=this._hass,draft=clone(this.draft);
-   const dashboard=await hass.callWS({type:"lovelace/config",url_path:path,force:true});
+   const dashboard=await hass.callWS({type:"lovelace/config",url_path:path});
    const next=applySettingsSave(dashboard,this.baseline,draft);
    await hass.callWS({type:"lovelace/config/save",url_path:path,config:next});
-   const verified=await hass.callWS({type:"lovelace/config",url_path:path,force:true});
+   const verified=await hass.callWS({type:"lovelace/config",url_path:path});
    if(JSON.stringify(findSettingsCards(verified)[0]?.settings)!==JSON.stringify(draft))throw Error("Save could not be verified; reload before retrying.");
    this.baseline=draft;this.config.settings=clone(draft);this._dirty=JSON.stringify(this.draft)!==JSON.stringify(draft);
    this._status=this._dirty?"Saved previous changes; newer edits unsaved":"Saved and verified";
@@ -321,7 +322,7 @@ class FloatingNavSettings extends HTMLElement{
  }
  async reload(){
   if(this._dirty&&!window.confirm("Discard unsaved changes?"))return;
-  try{const d=await this._hass.callWS({type:"lovelace/config",url_path:this.path,force:true});const cards=findSettingsCards(d);if(cards.length!==1)throw Error("Expected exactly one settings card");this.baseline=clone(cards[0].settings||{});this.draft=migrateSettings(this.baseline);this.config.settings=clone(this.baseline);this._dirty=false;this._status="Reloaded saved settings";this.render();}
+  try{const d=await this._hass.callWS({type:"lovelace/config",url_path:this.path});const cards=findSettingsCards(d);if(cards.length!==1)throw Error("Expected exactly one settings card");this.baseline=clone(cards[0].settings||{});this.draft=migrateSettings(this.baseline);this.config.settings=clone(this.baseline);this._dirty=false;this._status="Reloaded saved settings";this.render();}
   catch(e){this._status="Reload failed: "+(e.message||e);this.status();}
  }
  render(){
@@ -337,12 +338,12 @@ class FloatingNavSettings extends HTMLElement{
   const body=el("div",card);
   const row=p=>el("div",p,undefined,"row");
   const block=(p,title)=>{const d=el("details",p,undefined,"block");el("summary",d,title);return d;};
-  const field=(p,title,val,fn,choices,range)=>{
+  const field=(p,title,val,fn,choices,range,transient=false)=>{
    const l=el("label",p);el("span",l,title);
    let i=el(choices?"select":"input",l);
    if(choices){for(const [v,t] of choices.map(x=>Array.isArray(x)?x:[x,x])){const o=el("option",i,t);o.value=v;}i.value=val??"";}
    else{i.type=typeof val==="boolean"?"checkbox":range?"range":typeof val==="number"?"number":"text";if(i.type==="checkbox")i.checked=val;else i.value=val??"";if(i.type==="number")i.step="any";if(range){i.min=range[0];i.max=range[1];i.step=range[2];const out=el("span",l,String(val),"muted");i.oninput=()=>out.textContent=i.value;}}
-   i.onchange=()=>{fn(i.type==="checkbox"?i.checked:i.type==="number"||i.type==="range"?Number(i.value):i.value);this.dirty();this.drawPreview();};return i;
+   i.onchange=()=>{fn(i.type==="checkbox"?i.checked:i.type==="number"||i.type==="range"?Number(i.value):i.value);if(!transient)this.dirty();this.drawPreview();};return i;
   };
   const choice=(k)=>k==="align"?["left","center","right"]:k==="easing"?["linear","ease","ease-in","ease-out","ease-in-out"]:k==="position"?["top","bottom","inline"]:undefined;
   const range=k=>/opacity/i.test(k)?[0,1,.01]:k==="hideMs"||k==="showMs"?[0,5000,50]:k==="idleMs"?[100,10000,100]:k==="slidePx"?[0,300,5]:k==="gap"?[0,40,1]:k==="radius"?[0,80,1]:k==="padding"?[0,32,1]:k==="iconSize"?[12,64,1]:undefined;
@@ -359,7 +360,7 @@ class FloatingNavSettings extends HTMLElement{
   if(!barIds.includes(this._selected))this._selected=barIds[0];
   if(this._tab==="bars"){
    const top=row(body);el("h3",top,"Navigation bars","grow");button(top,"+ Create bar",()=>{const id=newId();this.draft.bars[id]={name:"New navigation bar",position:"inline",reserve:0,buttons:[],screens:{}};this._selected=id;this.dirty();this.render();},"primary");
-   if(barIds.length)field(body,"Select a bar",this._selected,v=>{this._selected=v;this.render();},barIds.map(id=>[id,this.draft.bars[id].name||id]));
+   if(barIds.length)field(body,"Select a bar",this._selected,v=>{this._selected=v;this.render();},barIds.map(id=>[id,this.draft.bars[id].name||id]),undefined,true);
    const b=this.draft.bars[this._selected];
    if(b){
     const id=this._selected;
@@ -367,26 +368,28 @@ class FloatingNavSettings extends HTMLElement{
     const actions=row(body);button(actions,"Duplicate",()=>{const key=newId();this.draft.bars[key]={...clone(b),name:(b.name||id)+" copy"};this._selected=key;this.dirty();this.render();});
     button(actions,"Copy card YAML",async()=>{const yaml="type: custom:floating-nav-bar\nbar_id: "+id+"\nsettings_dashboard: "+this.path+"\n";try{await navigator.clipboard.writeText(yaml);this._status="Card YAML copied";}catch{window.prompt("Copy this card YAML",yaml);this._status="Card YAML shown";}this.status();});
     button(actions,"Delete",()=>{if(!window.confirm("Delete this bar? Existing cards referencing it will no longer render."))return;delete this.draft.bars[id];this._selected=null;this.dirty();this.render();},"danger");
-    const preview=row(body);field(preview,"Preview screen",this._previewScreen||"mobile",v=>{this._previewScreen=v;this.drawPreview();},["mobile","tablet","desktop"]);button(preview,"Test hide / return",()=>{this._simulate=true;this.drawPreview();});this.preview=el("div",body);
+    const preview=row(body);field(preview,"Preview screen",this._previewScreen||"mobile",v=>{this._previewScreen=v;this.drawPreview();},["mobile","tablet","desktop"],undefined,true);button(preview,"Test hide / return",()=>{this._simulate=true;this.drawPreview();});this.preview=el("div",body);
     const p=block(body,"Position & layout");p.open=true;for(const [key,label] of [["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"]])field(p,label,b[key]??(key==="position"?"inline":0),v=>b[key]=v,choice(key));field(p,"Visible",b.visible!==false,v=>b.visible=v);
     const buttons=block(body,"Buttons & order");buttons.open=true;b.buttons??=[];
     for(let i=0;i<b.buttons.length;i++){const key=b.buttons[i],r=row(buttons);el("span",r,catalogNow()[key]?.name||key,"grow");button(r,"↑",()=>{if(i){[b.buttons[i-1],b.buttons[i]]=[b.buttons[i],b.buttons[i-1]];this.dirty();this.render();}}).disabled=i===0;button(r,"↓",()=>{if(i<b.buttons.length-1){[b.buttons[i+1],b.buttons[i]]=[b.buttons[i],b.buttons[i+1]];this.dirty();this.render();}}).disabled=i===b.buttons.length-1;button(r,"Remove",()=>{b.buttons.splice(i,1);this.dirty();this.render();});}
     const add=row(buttons),sel=el("select",add);for(const [key,value] of Object.entries(catalogNow())){const opt=el("option",sel,value.name||key);opt.value=key;}button(add,"Add button",()=>{if(sel.value){b.buttons.push(sel.value);this.dirty();this.render();}}).disabled=!sel.options.length;
+    const perButton=block(body,"Individual button overrides");
+    for(const key of new Set(b.buttons)){const shared=catalogNow()[key];if(!shared)continue;const d=block(perButton,shared.name||key);const o=(b.buttonOverrides??={})[key]??={};overrideFields(d,o,{...shared,icon:shared.icon||"mdi:gesture-tap",name:shared.name||key,show_name:shared.show_name??this.draft.appearance.showLabels??false,iconSize:shared.iconSize??this.draft.appearance.iconSize??23,iconColor:shared.iconColor||"",show_background:shared.show_background??true},[["name","Label"],["icon","Icon"],["show_name","Show label"],["iconSize","Icon size"],["iconColor","Icon color"],["show_background","Button background"]]);const t=el("textarea",d);t.rows=3;t.value=JSON.stringify(o,null,2);button(d,"Apply override JSON",()=>{try{const v=JSON.parse(t.value);if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Override object required");if(["entity","entityRegistryId","doorEntity","doorRegistryId","tap_action","hold_action","double_tap_action"].some(k=>Object.hasOwn(v,k)))throw Error("Entity bindings and actions belong in the shared catalog.");b.buttonOverrides[key]=v;this.dirty();this.render();}catch(e){this._status=e.message;this.status();}});}
     const visual=block(body,"Appearance & animation overrides");overrideFields(visual,b,{...baseFields,...this.draft.appearance,...this.draft.motion},visualFields);
     const screens=block(body,"Screen-specific visibility and behavior");screens.open=true;b.screens??={};
-    for(const screen of ["mobile","tablet","desktop"]){const d=block(screens,screen[0].toUpperCase()+screen.slice(1));const t=b.screens[screen]??={};field(d,"Visible",t.visible??b.visible??true,v=>t.visible=v);overrideFields(d,t,{...baseFields,...this.draft.appearance,...this.draft.motion,...b,position:b.position||"inline",offset:b.offset??0,reserve:b.reserve??0},[["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"],...visualFields]);button(d,"Reset screen overrides",()=>{delete b.screens[screen];this.dirty();this.render();});}
+    for(const screen of ["mobile","tablet","desktop"]){const d=block(screens,screen[0].toUpperCase()+screen.slice(1));const t=b.screens[screen]??={};field(d,"Visible",t.visible??b.visible??true,v=>t.visible=v);const order=field(d,"Button IDs (comma separated)",(t.buttons||b.buttons||[]).join(", "),v=>t.buttons=v.split(",").map(x=>x.trim()).filter(Boolean));order.title=Object.keys(catalogNow()).join(", ");button(d,"Inherit button order",()=>{delete t.buttons;this.dirty();this.render();});overrideFields(d,t,{...baseFields,...this.draft.appearance,...this.draft.motion,...b,position:b.position||"inline",offset:b.offset??0,reserve:b.reserve??0},[["position","Position"],["offset","Vertical offset (px)"],["reserve","Reserved space (px)"],...visualFields]);button(d,"Reset screen overrides",()=>{delete b.screens[screen];this.dirty();this.render();});}
     this.drawPreview();
    }else el("p",body,"Create a navigation bar to begin.");
   }else if(this._tab==="buttons"){
    const top=row(body);el("h3",top,"Shared button catalog","grow");
    button(top,"+ New button",()=>{const id=newId();this.draft.buttons[id]={name:"New button",icon:"mdi:gesture-tap",tap_action:{action:"none"}};this._button=id;this.dirty();this.render();},"primary");
    const cats=catalogNow(),keys=Object.keys(cats);if(!keys.includes(this._button))this._button=keys[0];
-   if(keys.length){field(body,"Select button",this._button,v=>{this._button=v;this.render();},keys.map(k=>[k,cats[k].name||k]));const id=this._button,cur=cats[id];const write=(k,v)=>{this.draft.buttons[id]??={};this.draft.buttons[id][k]=v;};
+   if(keys.length){field(body,"Select button",this._button,v=>{this._button=v;this.render();},keys.map(k=>[k,cats[k].name||k]),undefined,true);const id=this._button,cur=cats[id];const write=(k,v)=>{this.draft.buttons[id]??={};this.draft.buttons[id][k]=v;};
     field(body,"Label",cur.name||"",v=>write("name",v));field(body,"Icon (mdi:…)",cur.icon||"",v=>write("icon",v));field(body,"Show label",cur.show_name??false,v=>write("show_name",v));
-    const entity=field(body,"Entity ID",cur.entity||"",async v=>{write("entity",v);write("entityRegistryId","");if(v&&this._hass){const entries=await registryEntries(this._hass);const match=entries.find(e=>e.entity_id===v&&e.id);if(this.draft.buttons[id]?.entity===v&&match){write("entityRegistryId",match.id);this.dirty();}else if(this.draft.buttons[id]?.entity===v){this._status="Entity registry binding unavailable; verify before saving.";this.status();}}});
+    const entity=field(body,"Entity ID",cur.entity||"",async v=>{write("entity",v);write("entityRegistryId",v?"unresolved":"");if(v&&this._hass){this._binding=(this._binding||0)+1;this.status();const draft=this.draft;try{const entries=await registryEntries(this._hass);const match=entries.find(e=>e.entity_id===v&&e.id);if(this.draft===draft&&draft.buttons[id]?.entity===v){if(match){write("entityRegistryId",match.id);this.dirty();}else{this._status="Entity registry binding unavailable; device actions disabled until resolved.";this.status();}}}finally{this._binding--;this.status();}}});
     const dl=el("datalist",body);dl.id="fnb-entities";for(const key of Object.keys(this._hass?.states||{})){const o=el("option",dl);o.value=key;}entity.setAttribute("list",dl.id);
     field(body,"Stable entity registry ID",cur.entityRegistryId||"",v=>write("entityRegistryId",v));field(body,"Active state",cur.activeState||"on",v=>write("activeState",v));for(const k of ["iconColor","activeColor","inactiveColor"])field(body,k,cur[k]||"",v=>write(k,v));field(body,"Icon size override",cur.iconSize??23,v=>write("iconSize",v));field(body,"Spin when active",cur.spinWhenActive??false,v=>write("spinWhenActive",v));
-    const vis=block(body,"Conditional visibility");field(vis,"Show only when entity",cur.visibleWhen?.entity||"",v=>write("visibleWhen",v?{entity:v,state:cur.visibleWhen?.state||"on"}:null));field(vis,"Required state",cur.visibleWhen?.state||"on",v=>write("visibleWhen",{...(this.draft.buttons[id]?.visibleWhen||cur.visibleWhen),state:v}));
+    const vis=block(body,"Conditional visibility");field(vis,"Show only when entity",cur.visibleWhen?.entity||"",async v=>{const draft=this.draft;write("visibleWhen",v?{entity:v,state:cur.visibleWhen?.state||"on",registryId:"unresolved"}:null);if(v&&this._hass){this._binding=(this._binding||0)+1;this.status();try{const match=(await registryEntries(this._hass)).find(e=>e.entity_id===v&&e.id);if(this.draft===draft&&draft.buttons[id]?.visibleWhen?.entity===v&&match){write("visibleWhen",{...draft.buttons[id].visibleWhen,registryId:match.id});this.dirty();}}finally{this._binding--;this.status();}}});field(vis,"Required state",cur.visibleWhen?.state||"on",v=>{const current=this.draft.buttons[id]?.visibleWhen||cur.visibleWhen;if(current?.entity)write("visibleWhen",{...current,state:v});});
     const actions=block(body,"Tap, hold & double-tap actions");actions.open=true;
     for(const [k,label] of [["tap_action","Tap"],["hold_action","Hold"],["double_tap_action","Double tap"]]){
      const existing=cur[k]||{action:"none"};const d=block(actions,label);d.open=true;

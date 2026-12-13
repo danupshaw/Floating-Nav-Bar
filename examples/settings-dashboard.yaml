@@ -1,0 +1,10 @@
+views:
+  - title: Navigation Management Center
+    path: configuration
+    type: sections
+    max_columns: 1
+    sections:
+      - type: grid
+        cards:
+          - type: custom:floating-nav-settings
+            settings: {}
