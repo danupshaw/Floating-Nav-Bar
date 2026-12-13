@@ -1,0 +1,7 @@
+{
+  "name": "Floating Nav Bar",
+  "content_in_root": true,
+  "filename": "floating-nav-bar.js",
+  "render_readme": true,
+  "homeassistant": "2026.11.0"
+}

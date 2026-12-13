@@ -1,5 +1,9 @@
 # Development roadmap
 
+## 0.1.2 — Marketplace packaging
+- Root hacs.json and single-file Dashboard plugin distribution.
+- Verify custom repository installation, version, resource registration, settings retention and numbered release update in Home Assistant.
+
 ## 0.1.1 — neutral defaults and installation candidate
 - Neutral navigation shortcuts; no installation-specific entity IDs or dashboard names in distributable defaults.
 - MIT license; retain explicit saved settings and per-instance overrides.

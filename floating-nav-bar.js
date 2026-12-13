@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.1.1 — initial development build */
-const VERSION="0.1.1";
+/* Floating Nav Bar 0.1.2 — Marketplace installation preview */
+const VERSION="0.1.2";
 const DEFAULTS={
   "appearance": {
     "width": 510,

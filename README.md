@@ -8,7 +8,7 @@ On a phone, your navigation bars can float at the top and bottom of the screen, 
 
 Edit your appearance, animation settings, and shared buttons in one place rather than maintaining copies across every dashboard.
 
-> **Development preview — v0.1.1.** This is an early, experimental build. The configuration logic has passed initial checks, but real-device rendering and compatibility testing are still pending. Use a separate test dashboard before adding it to dashboards you rely on.
+> **Development preview — v0.1.2.** This is an early, experimental build. The configuration logic has passed initial checks, but real-device rendering and compatibility testing are still pending. Use a separate test dashboard before adding it to dashboards you rely on.
 
 > ⚠️ **Important:** This is an independently maintained community project provided without warranty or guaranteed support. Install and use it at your own risk. Please review the [Disclaimer, Warranty, and Support](#-disclaimer-warranty-and-support) section before proceeding.
 
@@ -61,15 +61,17 @@ Settings are stored in a normal Home Assistant dashboard configuration, not in a
 | Home Assistant | Target development version: 2026.12.0 |
 | Bubble Card | Target development version: 3.4.3; install it first |
 | Dashboard | Storage-mode settings dashboard; access to dashboard and resource editing |
-| Installation | Access to the Home Assistant configuration directory |
+| Installation | Marketplace with GitHub connection, or optional manual file access |
 
 The target versions are not a confirmed compatibility range. Older versions, browsers, and Companion app behavior have not yet been verified. No additional helpers, automations, CSS files, backend integration, or Card-mod installation are required by Floating Nav Bar. Custom icon packs are optional when using their icons.
 
-Manual installation is the only supported installation method for this preview. Marketplace packaging is planned, not available yet.
+Marketplace packaging is included. Install the root JavaScript file through Marketplace using the custom repository URL; manual installation remains an alternative. This preview has not yet been live-validated.
 
-## Update summary — v0.1.1 development candidate
+## Update summary — v0.1.2
 
-**Before upgrading from 0.1.0:** back up your settings dashboard and save explicit copies of your previous button definitions and profile lists if you depended on the old built-in defaults. This version replaces those defaults with neutral navigation shortcuts. Explicitly saved settings and instance overrides remain supported. Existing settings are not rewritten automatically. Stable entity registry IDs are optional; when supplied, unresolved identities disable device actions rather than falling back to a possibly reused entity ID. Registry access and upgrade continuity require live verification. This is a manual-install candidate, not a tagged GitHub release or Marketplace update.
+v0.1.2 — Marketplace installation preview. Install as a Dashboard custom repository; Marketplace manages the JavaScript resource. Existing saved settings and profiles are unchanged. Remove any manually registered Floating Nav Bar resource before using the Marketplace-managed copy. Bubble Card is still required. Live installation and upgrade validation remain pending.
+
+For upgrades from 0.1.0, save explicit copies of your former built-in button definitions and profiles before upgrading to neutral defaults. Existing explicit settings are not rewritten. Registry access and live rendering remain unverified.
 
 ## Installation
 
@@ -77,28 +79,21 @@ Manual installation is the only supported installation method for this preview. 
 
 Install [Bubble Card](https://github.com/Clooos/Bubble-Card) through your Home Assistant community card manager, following its installation instructions. Ensure its dashboard resource is already registered.
 
-### 2. Copy the JavaScript file
+### 2. Install Floating Nav Bar through Marketplace
 
-Download [floating-nav-bar.js](floating-nav-bar.js) using GitHub's download/raw file option. Copy it to your Home Assistant configuration directory using File editor, Samba, SSH, or your preferred file-management method.
+1. Open **Settings → Marketplace → Add from link**.
+2. Enter `https://github.com/danupshaw/Floating-Nav-Bar` and choose Add. Connect GitHub if requested.
+3. If the content type is requested, choose **Dashboard** (called Plugin or Frontend in older HACS versions).
+4. Open Floating Nav Bar and install the available development build. Until a numbered GitHub Release is published, Marketplace may display a commit hash rather than 0.1.2.
+5. Reload the frontend. Marketplace manages the dashboard resource automatically when resources are storage-managed. If you manage resources in YAML, use the resource URL shown by the install dialog.
 
-```text
-/config/www/floating-nav-bar.js
-```
+The Marketplace requires public custom repositories. Do not make a repository containing personal configuration history public. The package contains neutral defaults only; personal settings belong in your own Home Assistant dashboard.
 
-Create the www directory if it does not already exist. This is the only additional JavaScript file required for this preview.
+If you previously registered a manual Floating Nav Bar resource, back up your settings and remove the old resource entry before loading the Marketplace-managed copy. Keep the settings dashboard and card configurations intact.
 
-### 3. Register the dashboard resource
+### 3. Optional manual alternative
 
-In Home Assistant, open **Settings → Dashboards → three-dot menu → Resources**. If Resources is unavailable, enable Advanced Mode in your user profile.
-
-Add the following resource:
-
-| Field | Value |
-| --- | --- |
-| URL | `/local/floating-nav-bar.js?v=0.1.1` |
-| Resource type | JavaScript module |
-
-Do not add a second copy of the Bubble Card resource. Reload the frontend after adding the resource. A full Home Assistant restart is not normally required.
+If you are not using Marketplace, copy [floating-nav-bar.js](floating-nav-bar.js) into `/config/www/`, then add `/local/floating-nav-bar.js?v=0.1.2` as a JavaScript module in Settings → Dashboards → Resources. Do not use both installation methods at once.
 
 ### 4. Create your global settings dashboard
 
@@ -315,6 +310,10 @@ For a separate set of global settings, use the settings_dashboard option with th
 
 ## Updating and uninstalling
 
+### Marketplace updates
+
+Open Settings → Updates and review the available release summary and version. If the repository has no published release yet, the available build may be identified by its commit hash. Back up settings before updating; do not delete the settings dashboard. Reload the frontend after installation. For pre-releases, enable the repository's Pre-release switch when a pre-release is published.
+
 ### Manual updates
 
 - Back up your dashboard configurations and existing JavaScript file.
@@ -327,7 +326,7 @@ Home Assistant may cache frontend resources for an extended period. Updating the
 
 ### Uninstall or roll back
 
-Remove Floating Nav Bar instances from your dashboards, remove its resource registration, and optionally remove the dedicated settings dashboard and JavaScript file. Other Bubble Cards do not need to be removed. Keep a backup of shared settings if you intend to reinstall.
+Remove Floating Nav Bar instances from your dashboards, then uninstall it through Marketplace if installed there. For manual installations remove its resource registration and JavaScript file yourself. Optionally remove the dedicated settings dashboard only if you no longer want its settings. Other Bubble Cards do not need to be removed. Keep a backup of shared settings if you intend to reinstall.
 
 To roll back an update, restore the previous JavaScript and resource version and restore settings from backup if their schema has changed.
 
@@ -348,7 +347,7 @@ For a bug report, include Home Assistant and Bubble Card versions, Floating Nav 
 
 ## Development status and roadmap
 
-### Available in v0.1.1
+### Available in v0.1.2
 - Reusable frontend wrapper, local scroll engine and initial animation/positioning logic.
 - Central settings card editor, shared button catalog, profiles and per-instance overrides.
 - Manual installation examples and configuration resolver checks.
@@ -356,7 +355,7 @@ For a bug report, include Home Assistant and Bubble Card versions, Floating Nav 
 ### 0.1.x — Testing and refinement
 - Verify rendering, actions, scrolling and global settings propagation on real devices.
 - Refine spacing, icon distribution, state colors, safe-area handling and compatibility.
-- Neutral factory defaults are implemented in 0.1.1.
+- Neutral factory defaults are implemented; Marketplace metadata is included in 0.1.2.
 
 ### 0.2.x — Expanded customization
 - Dedicated settings experience with a live preview.
@@ -367,7 +366,7 @@ For a bug report, include Home Assistant and Bubble Card versions, Floating Nav 
 - Improve migration documentation, targeted rollback, compatibility checks and regression testing.
 
 ### 1.0.0 — Public-ready release
-- Cross-browser and accessibility testing, documented compatibility, clean distribution and Marketplace packaging.
+- Cross-browser and accessibility testing, documented compatibility, clean distribution and verified numbered Marketplace releases.
 
 See the [development roadmap](ROADMAP.md) and [changelog](CHANGELOG.md) for further information. Planned features are not promises of availability or delivery dates.
 
