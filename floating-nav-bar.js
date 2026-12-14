@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.2.5 — Navigation Management Center */
-const VERSION = "0.2.5";
+/* Floating Nav Bar 0.2.6 — Navigation Management Center */
+const VERSION = "0.2.6";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -1433,6 +1433,252 @@ function followDashboard(action, list) {
   };
 }
 
+function iconButton(button, icon) {
+  button.title = button.textContent;
+  button.setAttribute("aria-label", button.title);
+  const symbol = document.createElement("ha-icon");
+  symbol.icon = icon;
+  symbol.setAttribute("aria-hidden", "true");
+  button.replaceChildren(symbol);
+}
+function themeHex(el, name) {
+  if (typeof name !== "string") return;
+  const variable =
+    /^[a-z-]+$/i.test(name) &&
+    getComputedStyle(el)
+      .getPropertyValue("--" + name + "-color")
+      .trim();
+  const color = variable || name;
+  if (
+    !CSS.supports("color", color) ||
+    /^(currentcolor|var|inherit)/i.test(color)
+  )
+    return;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 1, 1);
+  return normalizeColor([...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3));
+}
+function closePopup(menu) {
+  if (menu.hidePopover && menu.matches(":popover-open")) menu.hidePopover();
+  menu.hidden = true;
+  menu.cleanup?.();
+}
+function openPopup(anchor, menu) {
+  if (!menu.hidden) return;
+  menu.hidden = false;
+  if (menu.showPopover) menu.showPopover();
+  const rect = anchor.getBoundingClientRect(),
+    width = Math.min(innerWidth - 20, Math.max(245, rect.width));
+  const up =
+    innerHeight - rect.bottom < 220 && rect.top > innerHeight - rect.bottom;
+  Object.assign(menu.style, {
+    width: width + "px",
+    left: Math.max(10, Math.min(rect.left, innerWidth - width - 10)) + "px",
+    top: up ? "auto" : rect.bottom + 4 + "px",
+    bottom: up ? innerHeight - rect.top + 4 + "px" : "auto",
+    maxHeight:
+      Math.max(
+        60,
+        Math.min(
+          320,
+          innerHeight * 0.45,
+          (up ? rect.top : innerHeight - rect.bottom) - 16,
+        ),
+      ) + "px",
+  });
+  anchor.setAttribute("aria-expanded", "true");
+  const abort = new AbortController(),
+    options = { signal: abort.signal, capture: true };
+  menu.cleanup = () => {
+    abort.abort();
+    anchor.setAttribute("aria-expanded", "false");
+    anchor.removeAttribute("aria-activedescendant");
+    menu.hidden = true;
+  };
+  menu.addEventListener(
+    "toggle",
+    (e) => {
+      if (e.newState === "closed") menu.cleanup();
+    },
+    options,
+  );
+  window.addEventListener("resize", () => closePopup(menu), options);
+  window.addEventListener(
+    "scroll",
+    (e) => {
+      if (!e.composedPath().includes(menu)) closePopup(menu);
+    },
+    options,
+  );
+  anchor.getRootNode().addEventListener(
+    "scroll",
+    (e) => {
+      if (!e.composedPath().includes(menu)) closePopup(menu);
+    },
+    options,
+  );
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (
+        !e.composedPath().includes(menu) &&
+        !e.composedPath().includes(anchor)
+      )
+        closePopup(menu);
+    },
+    options,
+  );
+  menu.addEventListener("click", () => closePopup(menu), options);
+  menu.addEventListener(
+    "keydown",
+    (e) => {
+      if (e.key === "Escape") {
+        closePopup(menu);
+        anchor.focus();
+      }
+    },
+    options,
+  );
+}
+function showPalette(anchor, apply) {
+  const menu = document.createElement("div");
+  menu.className = "popup";
+  menu.hidden = true;
+  menu.setAttribute("popover", "auto");
+  anchor.parentNode.querySelector(".popup")?.remove();
+  anchor.after(menu);
+  // Older clients can expose theme variables without registering the UI selector.
+  const names = new Set([
+    "primary",
+    "accent",
+    "red",
+    "orange",
+    "yellow",
+    "green",
+    "blue",
+    "purple",
+    "black",
+    "white",
+  ]);
+  for (const key of getComputedStyle(anchor))
+    if (/^--[a-z-]+-color$/.test(key)) names.add(key.slice(2, -6));
+  for (const name of names) {
+    const value = themeHex(anchor, name);
+    if (!value) continue;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "palette-row";
+    const swatch = document.createElement("i");
+    swatch.style.background = value;
+    b.append(swatch, name.replaceAll("-", " "));
+    b.onclick = () => apply(name);
+    menu.append(b);
+  }
+  openPopup(anchor, menu);
+  menu.querySelector("button")?.focus();
+}
+function destinationMenu(input, load, select) {
+  const list = document.createElement("div");
+  input.after(list);
+  list.className = "popup";
+  list.hidden = true;
+  list.id = newId();
+  list.setAttribute("popover", "manual");
+  list.setAttribute("role", "listbox");
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-controls", list.id);
+  input.setAttribute("aria-expanded", "false");
+  input.setAttribute("aria-autocomplete", "list");
+  input.autocomplete = "off";
+  let items = [],
+    index = -1,
+    loading = true;
+  const render = () => {
+    list.replaceChildren();
+    index = -1;
+    input.removeAttribute("aria-activedescendant");
+    const query = input.value.trim().toLowerCase();
+    for (const item of items) {
+      if (
+        !(item.title + " " + item.path + " " + item.group)
+          .toLowerCase()
+          .includes(query)
+      )
+        continue;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.tabIndex = -1;
+      b.id = newId();
+      b.setAttribute("role", "option");
+      const icon = document.createElement("ha-icon");
+      icon.icon = item.icon || "mdi:arrow-right-circle-outline";
+      const title = document.createElement("span");
+      title.textContent = item.title;
+      const path = document.createElement("small");
+      path.textContent = item.group + " · " + item.path;
+      title.append(path);
+      b.append(icon, title);
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => {
+        select(item);
+        input.value = "";
+        closePopup(list);
+      };
+      list.append(b);
+    }
+    if (!list.children.length)
+      list.textContent = loading
+        ? "Loading destinations…"
+        : "No matches. Enter a custom path.";
+  };
+  const show = () => {
+    render();
+    openPopup(input, list);
+  };
+  input.onfocus = show;
+  input.onclick = show;
+  input.oninput = show;
+  input.onkeydown = (e) => {
+    if (["Escape", "Tab"].includes(e.key)) {
+      closePopup(list);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return;
+    e.preventDefault();
+    if (list.hidden) show();
+    const buttons = list.querySelectorAll("button");
+    if (!buttons.length) return;
+    if (e.key === "Enter") {
+      buttons[Math.max(index, 0)].click();
+      return;
+    }
+    if (index >= 0) buttons[index].setAttribute("aria-selected", "false");
+    index =
+      index < 0
+        ? e.key === "ArrowUp"
+          ? buttons.length - 1
+          : 0
+        : (index + (e.key === "ArrowUp" ? -1 : 1) + buttons.length) %
+          buttons.length;
+    const next = buttons[index];
+    input.setAttribute("aria-activedescendant", next.id);
+    next.setAttribute("aria-selected", "true");
+    next.scrollIntoView({ block: "nearest" });
+  };
+  load()
+    .then((rows) => {
+      items = rows;
+    })
+    .catch(() => {})
+    .finally(() => {
+      loading = false;
+      if (!list.hidden) render();
+    });
+}
+
 class FloatingNavSettings extends HTMLElement {
   constructor() {
     super();
@@ -1464,8 +1710,10 @@ class FloatingNavSettings extends HTMLElement {
       this.status();
     }
     this._dark = h.themes?.darkMode;
+    if (first) this.fitSection();
   }
   connectedCallback() {
+    this.fitSection();
     if (this.config) this.render();
     if (!customElements.get("ha-selector") && !this._loadingSelectors) {
       this._loadingSelectors = true;
@@ -1489,7 +1737,54 @@ class FloatingNavSettings extends HTMLElement {
         });
     }
   }
+  async fitSection() {
+    if (
+      !this.isConnected ||
+      !this._hass ||
+      this.editorMode ||
+      this._sectionCleanup
+    )
+      return;
+    let host = this;
+    while (host && host.localName !== "hui-sections-view")
+      host = host.assignedSlot || host.parentNode || host.host;
+    if (!host) return;
+    const key = "--ha-view-sections-column-max-width",
+      epoch = (this._layoutEpoch = Symbol());
+    try {
+      const dashboard = await this._hass.callWS(dashboardRequest(this.path));
+      const slug = decodeURIComponent(location.pathname.split("/")[2] || "0");
+      const view =
+        dashboard.views?.find((v) => v.path === slug) ??
+        dashboard.views?.[Number(slug)];
+      const sections = view?.sections;
+      if (
+        !this.isConnected ||
+        this._layoutEpoch !== epoch ||
+        view?.max_columns !== 1 ||
+        sections?.length !== 1 ||
+        sections[0].cards?.length !== 1 ||
+        sections[0].cards[0].type !== "custom:floating-nav-settings" ||
+        host.style.getPropertyValue(key)
+      )
+        return;
+      host.style.setProperty(key, "1440px");
+      this._sectionCleanup = () => {
+        if (host.style.getPropertyValue(key) === "1440px")
+          host.style.removeProperty(key);
+      };
+    } catch {
+      /* Leave other layouts and unreadable dashboards unchanged. */
+    }
+  }
   disconnectedCallback() {
+    for (const popup of this.shadowRoot.querySelectorAll(
+      ".popup:not([hidden])",
+    ))
+      popup.cleanup?.();
+    this._layoutEpoch = null;
+    this._sectionCleanup?.();
+    this._sectionCleanup = null;
     this.stopLab();
     this._previewObserver?.disconnect();
     this._previewObserver = null;
@@ -1509,7 +1804,7 @@ class FloatingNavSettings extends HTMLElement {
     return 10;
   }
   getGridOptions() {
-    return { columns: 12, rows: "auto", min_columns: 6, min_rows: 3 };
+    return { columns: "full", rows: "auto", min_columns: 6, min_rows: 3 };
   }
   static getStubConfig() {
     return { settings: {} };
@@ -1637,6 +1932,8 @@ class FloatingNavSettings extends HTMLElement {
     }
     this._renderedScope = scope;
     const prior = this._sectionStates.get(scope);
+    for (const popup of root.querySelectorAll(".popup:not([hidden])"))
+      closePopup(popup);
     root.replaceChildren();
     const el = (tag, parent, txt, cls) => {
       const n = document.createElement(tag);
@@ -1648,70 +1945,146 @@ class FloatingNavSettings extends HTMLElement {
     el(
       "style",
       root,
-      ":host{display:block}ha-card{padding:18px}h2,h3{margin:0 0 8px}p{margin:6px 0 12px;color:var(--secondary-text-color)}.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}.grow{flex:1}.block{border:1px solid var(--divider-color);border-radius:12px;padding:14px;margin:12px 0}.tab,button{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px 12px;background:var(--secondary-background-color);color:var(--primary-text-color);cursor:pointer}button.active,.primary{background:var(--primary-color);color:var(--text-primary-color,#fff)}button:disabled{opacity:.45;cursor:default}label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}input:not([type=checkbox]),select,textarea{box-sizing:border-box;max-width:60%;min-width:0;padding:7px;border:1px solid var(--divider-color);border-radius:6px;color:var(--primary-text-color);background:var(--card-background-color);font:inherit}input[type=range]{padding:0;flex:1}textarea{max-width:100%;width:100%}details{margin:8px 0}summary{cursor:pointer;font-weight:600;padding:6px 0}.preview{display:flex;align-items:center;justify-content:space-evenly;flex-wrap:nowrap;overflow:hidden;margin:12px auto;box-sizing:border-box}.preview-item{display:flex;align-items:center;justify-content:center;flex-direction:column;min-width:0;text-align:center;font-size:11px}.muted{color:var(--secondary-text-color);font-size:12px}.status{white-space:pre-wrap;font-size:13px}.danger{color:var(--error-color)}@media(max-width:480px){ha-card{padding:12px}label{flex-wrap:wrap}input:not([type=checkbox]),select{max-width:100%}}",
-    );
-    el(
-      "style",
-      root,
-      ".preview-dock{position:sticky;top:0;z-index:5;background:var(--card-background-color);padding:6px 0}.preview-dock.pinned{position:fixed;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(90vw,620px);padding:10px;border:1px solid var(--divider-color);border-radius:12px;box-shadow:0 4px 20px #0005;z-index:20}",
-    );
-    el(
-      "style",
-      root,
-      `
- :host{--line:var(--divider-color,#8884);display:block;min-width:0}ha-card{display:block;container-type:inline-size;overflow:visible;line-height:1.45}
- *{box-sizing:border-box}h2{font-size:21px}h3{font-size:17px}button,select,input:not([type=checkbox]),summary{min-height:44px}button{border:1px solid var(--line);border-radius:12px;padding:10px 14px}button:hover{border-color:var(--primary-color,#1982ac)}button:focus-visible{outline:2px solid var(--primary-color,#1982ac)}
- .row{gap:12px;margin:12px 0}.block{border:1px solid var(--line);border-radius:16px;padding:12px;margin:14px 0}.override{padding:12px 0;border-bottom:1px solid var(--line)}.override>button{display:block;margin-top:6px}
- .field{display:block;width:100%;min-width:0;margin:10px 0 18px}.field .row{justify-content:space-between;margin:2px 0;flex-wrap:nowrap}.field label{margin:0;overflow-wrap:anywhere}
- .field input:not([type=checkbox]),.field select,ha-selector{width:100%;max-width:100%;min-width:0;flex:none}.field input[type=range]{display:block;padding:0;margin:0}.field input[type=checkbox]{width:24px;height:24px}input[hidden]{display:none!important}
- .info{background:transparent;color:var(--primary-color,#1982ac);min-width:40px;padding:4px;border:none;font-size:20px}dialog{max-width:min(90vw,380px);color:var(--primary-text-color);background:var(--card-background-color,white);border:none;border-radius:16px;padding:22px}dialog::backdrop{background:#0006}
- .preview-dock{top:var(--header-height,0px);max-height:40dvh;overflow:auto;background:var(--card-background-color,white);border-bottom:1px solid var(--line)}.preview-dock:empty{display:none}.preview-dock.pinned{top:auto}
- .preview{overflow:visible}.preview-item{flex-direction:row;gap:4px;overflow:hidden}.sample{display:flex;justify-content:space-evenly;gap:6px;padding:10px 2px}.sample>div{display:grid;justify-items:center;gap:6px;font-size:12px}
- .backup{border-top:1px solid var(--line);padding:18px 0;display:grid;gap:12px}.danger{color:var(--error-color,#b32c30)}.muted{overflow-wrap:anywhere;font-size:13px}
- @container(max-width:460px){.block{padding:8px}.block .block{padding-inline:6px;border-inline:0;border-radius:0}.row{gap:8px}.override>button{width:100%}}
- @media(prefers-reduced-motion:reduce){.preview{transition:none!important;transform:var(--base-transform)!important}}
- `,
+      `:host{display:block;min-width:0;--line:var(--divider-color,#8884);--accent:var(--primary-color,#1376a5);--surface:var(--card-background-color,#fff);--quiet:var(--secondary-text-color,#687681);--touch:36px}
+*{box-sizing:border-box;min-width:0}
+ha-card{display:block;container-type:inline-size;overflow:visible;padding:clamp(10px,2vw,22px);line-height:1.38;background:var(--surface)}
+h2,h3,p{margin:0}h2{font-size:21px}h3{font-size:17px}
+p,.muted,.status{color:var(--quiet);overflow-wrap:anywhere;font-size:13px}
+p:not(:empty){margin:7px 0}.status{white-space:pre-wrap}
+.row,.heading,summary,.bar-tools,.transport,.segments,.colors,.palette-row{display:flex;align-items:center;gap:8px}
+.row{flex-wrap:wrap;margin:7px 0}.grow{flex:1;overflow-wrap:anywhere}
+button,input,select,textarea{font:inherit;color:inherit;min-height:var(--touch);padding:5px 9px;background:var(--surface);border:1px solid var(--line);border-radius:9px;max-width:100%}
+button,summary,select{cursor:pointer}button{background:var(--secondary-background-color,#8881);line-height:1.2}
+button:hover{border-color:var(--accent)}button:disabled,input:disabled,select:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);color:var(--text-primary-color,#fff);border-color:transparent}
+.danger{color:var(--error-color,#b32c30)}
+.segments{gap:4px;overflow:auto;padding:3px 0;scrollbar-width:thin}
+.segments button{border:0;background:none;white-space:nowrap;flex:none}
+.segments .active,.soft{background:color-mix(in srgb,var(--accent) 11%,transparent);color:var(--accent)}
+.segments.main{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:6px}
+.segments.main button{font-weight:600}
+.segments.sub{margin-bottom:6px}
+.block{margin:6px 0;border:1px solid var(--line);border-radius:12px;padding:0 12px}
+.block[open]{padding-bottom:9px}
+.block .block{border:0;border-top:1px solid var(--line);border-radius:0;margin:4px 0 0;padding:0}
+summary{min-height:calc(var(--touch) + 4px);font-weight:600;list-style:none;line-height:1.3;padding:2px 0;overflow-wrap:anywhere;gap:5px}
+summary::-webkit-details-marker{display:none}
+summary:before{content:"";width:7px;height:7px;flex:none;border-right:2px solid var(--quiet);border-bottom:2px solid var(--quiet);transform:rotate(-45deg);margin:0 8px 0 2px}
+details[open]>summary:before{transform:rotate(45deg) translateY(-2px)}
+.heading{gap:3px;margin:0;line-height:1.25;min-height:29px;justify-content:flex-start}
+.heading label{overflow-wrap:anywhere;font-weight:500}
+.info{border:0;background:none;color:var(--quiet);font-size:16px;min-height:28px;min-width:28px;padding:0;flex:none}
+.info:hover{color:var(--accent);background:var(--secondary-background-color,#8881)}
+dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(--surface);border:none;border-radius:16px;padding:22px}dialog::backdrop{background:#0006}
+.field{margin:2px 0 8px;max-width:560px}
+.field input:not([type=checkbox]),.field select,textarea,ha-selector{width:100%;display:block;min-width:0}
+.field input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--accent)}
+.field:has(>input[type=checkbox]){display:flex;align-items:center;gap:10px;min-height:var(--touch);flex-wrap:wrap}
+.field:has(.scope)> .heading{flex-basis:100%}
+.field input[type=range]{accent-color:var(--accent);margin:0;padding:0;border:0}
+.field input[type=range]+input[type=number]{width:96px}
+.field input[type=number]{max-width:180px}
+.field input[hidden],[hidden]{display:none!important}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));column-gap:22px;row-gap:6px;align-items:start}
+.fields>.field,.override>.field{max-width:none}
+.override{padding:1px 0}
+.scope{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:4px}
+.scope button{color:var(--accent);border:0;background:transparent;padding:2px 4px;min-height:30px}
+.scope:empty{display:none}
+.colors{display:grid;grid-template-columns:minmax(80px,1fr) auto auto;gap:6px}
+.colors input[type=color]{width:50px;padding:2px}
+.colors ha-selector{width:76px}.colors:has(input[type=color]) ha-selector[aria-label]:not([aria-label$="named colors"]){display:none}.colors.named .fallback{grid-column:1/3;grid-row:1}.colors.named:has(.fallback) ha-selector{display:none}.colors.named ha-selector{width:auto;grid-column:1/3}
+.palette-row{width:100%;text-align:left;border:0;background:transparent}
+.palette-row i{display:block;width:19px;height:19px;border-radius:50%;border:1px solid var(--line)}
+.popup{margin:0;padding:6px;position:fixed;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;background:var(--surface);color:var(--primary-text-color);border:1px solid var(--line);box-shadow:0 8px 24px #0002;border-radius:12px;z-index:40}
+.popup button{display:flex;gap:8px;align-items:center;width:100%;border:0;text-align:left;background:none;overflow-wrap:anywhere}
+.popup button:is(:hover,[aria-selected=true],:focus){background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.popup small{display:block;color:var(--quiet)}
+.popup ha-icon{flex:none;--mdc-icon-size:20px}
+.preview-dock{position:sticky;top:var(--header-height,0px);z-index:5;background:var(--surface);padding:5px 0;max-height:43dvh;overflow:auto;border-bottom:1px solid var(--line)}
+.preview-dock:empty{display:none}
+.preview-dock.pinned{position:fixed;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(94vw,860px);padding:8px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 20px #0004;z-index:20}
+.preview{display:flex;align-items:center;overflow:visible}
+.preview-item{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;overflow:hidden;font-size:11px}
+.sample{display:flex;justify-content:space-evenly;gap:6px;padding:4px 2px}.sample>div{display:grid;justify-items:center;gap:5px;font-size:12px}
+.bar-tools{gap:8px;flex-wrap:wrap}.bar-tools .field{flex:1 1 130px;margin:0}.bar-tools .field:first-child{flex-grow:2}
+.preview-dock>.bar-tools{flex-wrap:nowrap;margin-bottom:5px}
+.preview-dock .field{max-width:none}
+.preview-dock .field{display:flex;align-items:center;gap:2px}
+.preview-dock .heading{order:1}.preview-dock .heading label{position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden}
+.preview-dock .heading .info{min-width:28px}
+.preview-dock>.bar-tools{justify-content:center}
+.preview-dock .field:first-child{max-width:480px}
+.preview-dock .field:nth-child(2),.preview-dock .field:only-of-type{max-width:285px}
+.preview-dock>div:not(.bar-tools)>div:first-of-type:not(.sample){font-size:13px;padding:0 10px 5px}
+.quick{display:flex;align-items:end;flex-wrap:wrap;gap:5px 14px;margin:5px 0 12px}.quick>.field{flex:1 1 200px}.quick .row{align-items:end}.quick .row .field{margin:0}
+.scope:has(button[hidden]):has(.muted:empty){display:none}
+.row>select{flex:1}
+@container(min-width:650px){.field input[type=range]+input[type=number]{width:100%}.quick>.field{max-width:360px}.quick .row:last-child{margin-left:auto}}
+@container(max-width:530px){.preview-dock .field:first-child:only-of-type{flex-basis:120px}.preview-dock .field:first-child:not(:only-of-type){flex:1.4 1 115px}.preview-dock .field:nth-child(2){flex:1 1 95px}.preview-dock select{padding-inline:3px}.quick{gap:2px 8px}.quick>.field{flex-basis:120px}.quick .row:last-child{width:100%;justify-content:space-between}}
+
+.transport{gap:4px;justify-content:flex-start;flex-wrap:wrap;margin:8px 0}
+.transport button{padding:5px;min-width:36px;--mdc-icon-size:21px}
+.transport button:nth-child(4){margin-left:8px}
+.backup{border-top:1px solid var(--line);padding:12px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.backup h3{flex-basis:100%}
+@container(min-width:650px){.paired{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}.gestures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));column-gap:16px;align-items:start}.gestures>.block{border-top:0}.backup h3{flex:1}.field:has(input[type=range]){display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px 8px}.field:has(input[type=range])>:is(.heading,.scope,.muted){grid-column:1/-1}}
+@container(max-width:530px){.block{padding-inline:9px}.segments{gap:2px}.segments button{padding-inline:7px}.segments.main button,.segments.sub button{flex:1;white-space:normal;align-self:stretch}.transport{display:grid;grid-template-columns:repeat(4,1fr)}.transport button:nth-child(4){margin:0}.row{gap:6px}.bar-tools{gap:5px}.preview-dock>.bar-tools{flex-wrap:wrap}.colors{gap:4px}}
+@media(pointer:coarse){:host{--touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
+@media(prefers-reduced-motion:reduce){.preview{transition:none!important;transform:var(--base-transform)!important}}
+`,
     );
     const card = el("ha-card", root),
       head = el("div", card, undefined, "row");
     el("h2", head, "Floating Nav Bar");
     el("span", head, "v" + VERSION, "muted");
-    el(
-      "p",
-      card,
-      "Navigation Management Center — configure, preview and save without dashboard edit mode.",
-    );
-    const tabs = el("div", card, undefined, "row");
+    const tabs = el("nav", card, undefined, "segments main");
+    tabs.setAttribute("aria-label", "Management center");
     const button = (p, t, fn, cls) => {
       const b = el("button", p, t, cls);
       b.type = "button";
       b.onclick = fn;
       return b;
     };
-    for (const [id, name] of [
-      ["bars", "Nav Bars"],
-      ["buttons", "Buttons"],
-      ["global", "Global defaults"],
-      ["lab", "Motion Laboratory"],
-      ["advanced", "Backup & restore"],
-    ])
-      button(
-        tabs,
-        name,
-        () => {
-          this._tab = id;
-          this.render();
-        },
-        this._tab === id ? "active" : "",
+    const inBars = ["bars", "lab", "global"].includes(this._tab);
+    const switchTab = (id) => {
+      this._tab = id;
+      this.render();
+    };
+    const nav = (parent, id, text, active) => {
+      const b = button(
+        parent,
+        text,
+        () => switchTab(id),
+        active ? "active" : "",
       );
+      b.setAttribute("aria-pressed", String(active));
+    };
+    if (inBars) this._barPage = this._tab;
+    nav(tabs, this._barPage || "bars", "Navigation Bars", inBars);
+    nav(tabs, "buttons", "Button Library", this._tab === "buttons");
+    nav(tabs, "advanced", "Backup & Restore", this._tab === "advanced");
+    if (inBars) {
+      const sub = el("nav", card, undefined, "segments sub");
+      sub.setAttribute("aria-label", "Navigation Bars");
+      for (const [key, label] of [
+        ["bars", "Configure"],
+        ["global", "Global Defaults"],
+        ["lab", "Motion Laboratory"],
+      ])
+        nav(sub, key, label, this._tab === key);
+    }
     const dock = el("div", card, undefined, "preview-dock");
-    if (["bars", "global", "buttons", "lab"].includes(this._tab)) {
+    const dockTools =
+      this._tab === "advanced" ? null : el("div", dock, undefined, "bar-tools");
+    if (dockTools) {
       const pin = el(
         "button",
-        dock,
+        dockTools,
         this._pinned ? "Unpin preview" : "Pin floating preview",
       );
       pin.type = "button";
+      iconButton(pin, this._pinned ? "mdi:pin-off-outline" : "mdi:pin-outline");
       pin.onclick = () => {
         this._pinned = !this._pinned;
         this.render();
@@ -1757,11 +2130,12 @@ class FloatingNavSettings extends HTMLElement {
         Object.assign(selector, {
           hass: this._hass,
           selector: { [type]: {} },
-          label: title,
+          label: undefined,
           value: val,
           required: false,
           narrow: this.clientWidth < 600,
         });
+        selector.setAttribute("aria-label", title);
         selector.addEventListener("value-changed", (e) => {
           e.stopPropagation();
           if (!selector.disabled && e.detail) fn(e.detail.value);
@@ -1782,7 +2156,7 @@ class FloatingNavSettings extends HTMLElement {
       source,
     ) => {
       const wrap = el("div", p, undefined, "field"),
-        head = row(wrap),
+        head = el("div", wrap, undefined, "heading"),
         label = el("label", head, title);
       info(head, title, source);
       const i = el(choices ? "select" : "input", wrap);
@@ -1808,7 +2182,7 @@ class FloatingNavSettings extends HTMLElement {
               .match(/../g)
               .map((x) => parseInt(x, 16))
           : v;
-      let picker, precise, swatch;
+      let picker, precise, swatch, palette;
       if (choices) {
         for (const [v, t] of choices.map((x) =>
           Array.isArray(x) ? x : [x, x],
@@ -1840,6 +2214,12 @@ class FloatingNavSettings extends HTMLElement {
           },
           title,
         );
+        if (picker && color && !customElements.get("ha-selector-color_rgb")) {
+          const pending = picker;
+          customElements.whenDefined("ha-selector-color_rgb").then(() => {
+            if (pending.isConnected) swatch?.remove();
+          });
+        }
         if (picker && !color) {
           if (customElements.get("ha-selector-" + type)) i.hidden = true;
           else
@@ -1847,7 +2227,10 @@ class FloatingNavSettings extends HTMLElement {
               if (i.isConnected) i.hidden = true;
             });
         }
-        if (color && !picker) {
+        if (
+          color &&
+          (!picker || !customElements.get("ha-selector-color_rgb"))
+        ) {
           swatch = el("input", wrap);
           swatch.type = "color";
           swatch.setAttribute("aria-label", title + " picker");
@@ -1855,6 +2238,63 @@ class FloatingNavSettings extends HTMLElement {
             i.value = swatch.value;
             change(i.value);
           };
+        }
+        if (color) {
+          const colors = el("div", wrap, undefined, "colors");
+          colors.append(i);
+          if (picker) colors.append(picker);
+          if (swatch) colors.append(swatch);
+          const applyNamed = (name) => {
+            const hex = themeHex(colors, name);
+            if (!hex) {
+              this._status =
+                "Unavailable theme color. Choose a swatch or enter a hex value.";
+              this.status();
+              return;
+            }
+            i.value = hex;
+            i.setCustomValidity("");
+            if (picker) picker.value = convert(hex);
+            if (swatch) swatch.value = hex;
+            if (palette) palette.value = name;
+            change(hex);
+          };
+          const toggle = button(colors, "Named", () => {
+            const active = colors.classList.toggle("named");
+            if (!palette) {
+              palette = native(
+                colors,
+                "ui_color",
+                i.value,
+                applyNamed,
+                title + " named colors",
+              );
+              if (!palette || !customElements.get("ha-selector-ui_color")) {
+                const fallback = el("button", colors, "Colors");
+                fallback.type = "button";
+                fallback.onclick = () => showPalette(fallback, applyNamed);
+                if (palette)
+                  customElements
+                    .whenDefined("ha-selector-ui_color")
+                    .then(() => fallback.remove());
+                else palette = fallback;
+                fallback.className = "fallback";
+              }
+              colors.insertBefore(palette, toggle);
+              if (colors.querySelector(".fallback"))
+                colors.insertBefore(colors.querySelector(".fallback"), toggle);
+            }
+            for (const child of [i, picker, swatch])
+              if (child) child.hidden = active;
+            palette.hidden = !active;
+            palette.value = i.value;
+            const fallback = colors.querySelector(".fallback");
+            if (fallback) fallback.hidden = !active;
+            toggle.textContent = active ? "Spectrum" : "Named";
+            toggle.setAttribute("aria-pressed", String(active));
+          });
+          toggle.title =
+            "Switch between the Home Assistant palette and spectrum";
         }
         if (type === "entity") i.setAttribute("list", "fnb-entities");
       }
@@ -1874,12 +2314,20 @@ class FloatingNavSettings extends HTMLElement {
       }
       if (i.type === "number") i.step = "any";
       i.sync = (value, disabled = false) => {
-        for (const n of [i, picker, precise, swatch])
+        for (const n of [
+          i,
+          picker,
+          precise,
+          swatch,
+          palette,
+          ...wrap.querySelectorAll(".colors button"),
+        ])
           if (n) n.disabled = disabled;
         if (i.type === "checkbox") i.checked = !!value;
         else i.value = value ?? "";
         if (precise) precise.value = i.value;
         if (picker) picker.value = convert(value);
+        if (palette) palette.value = value;
         if (swatch) swatch.value = normalizeColor(value, "#607d8b");
       };
       i.sync(val);
@@ -2010,13 +2458,26 @@ class FloatingNavSettings extends HTMLElement {
       distribution: "space-evenly",
       buttonPadding: 0,
     };
-    const overrideFields = (p, target, inherited, fields, scope = "bar") => {
+    const overrideFields = (
+      p,
+      target,
+      inherited,
+      fields,
+      scope = "bar",
+      attach = () => {},
+    ) => {
       const groups = new Map(),
         updates = [];
       const group = (name) => {
-        if (!groups.has(name)) groups.set(name, block(p, name));
+        if (!groups.has(name)) {
+          const container =
+            scope === "global" && name === "Motion" ? p : block(p, name);
+          groups.set(name, el("div", container, undefined, "fields"));
+        }
         return groups.get(name);
       };
+      const direct = scope === "global" || scope === "catalog",
+        screenDefault = scope === "screen" && this._tab === "global";
       const effective = () => blend(baseFields, inherited, target);
       const refresh = () => updates.forEach((f) => f());
       if (fields.some(([k]) => k === "borderWidth")) {
@@ -2029,6 +2490,7 @@ class FloatingNavSettings extends HTMLElement {
           "Border style",
           mode,
           (v) => {
+            attach();
             if (v === "Uniform") {
               target.borderWidth = effective().borderWidth;
               for (const k of edges) delete target[k];
@@ -2061,26 +2523,43 @@ class FloatingNavSettings extends HTMLElement {
           Object.hasOwn(target, k) ||
           (k === "scrollMode" && Object.hasOwn(target, "hideOnScroll"));
         const source = () =>
-          custom()
-            ? "Customized for this " + scope
-            : scope === "button"
-              ? "Inherited from the catalog or bar"
-              : scope === "catalog"
-                ? "Inherited from the current bar or factory"
-                : scope === "global"
-                  ? "Factory default"
-                  : scope === "screen" &&
-                      Object.hasOwn(this.draft.bars[this._selected] || {}, k) &&
-                      this._tab !== "global"
-                    ? "Inherited from bar"
+          scope === "global"
+            ? "Installation-wide default"
+            : scope === "catalog"
+              ? custom()
+                ? "Shared button value"
+                : [
+                      "show_name",
+                      "show_background",
+                      "iconSize",
+                      "buttonHeight",
+                      "buttonPadding",
+                    ].includes(k)
+                  ? "Uses bar or global default"
+                  : "Default button styling"
+              : screenDefault
+                ? custom()
+                  ? this._globalScope + " override"
+                  : "All-screen default"
+                : custom()
+                  ? "Customized for this " + scope
+                  : scope === "button"
+                    ? "Inherited from the catalog or bar"
                     : scope === "screen" &&
-                        this.draft.screenDefaults?.[p.dataset.screen]?.[k] !=
-                          null
-                      ? "Inherited from screen defaults"
-                      : this.draft.appearance[k] != null ||
-                          this.draft.motion[k] != null
-                        ? "Inherited from global defaults"
-                        : "Factory default";
+                        Object.hasOwn(
+                          this.draft.bars[this._selected] || {},
+                          k,
+                        ) &&
+                        this._tab !== "global"
+                      ? "Inherited from bar"
+                      : scope === "screen" &&
+                          this.draft.screenDefaults?.[p.dataset.screen]?.[k] !=
+                            null
+                        ? "Inherited from screen defaults"
+                        : this.draft.appearance[k] != null ||
+                            this.draft.motion[k] != null
+                          ? "Inherited from global defaults"
+                          : "Factory default";
         const value = () => {
           const x = effective();
           return (
@@ -2097,6 +2576,7 @@ class FloatingNavSettings extends HTMLElement {
         };
         const caption = el("span", r, "", "muted");
         const toggle = button(r, "", () => {
+          attach();
           if (custom()) {
             delete target[k];
             if (k === "scrollMode") delete target.hideOnScroll;
@@ -2115,6 +2595,8 @@ class FloatingNavSettings extends HTMLElement {
           label,
           value(),
           (v) => {
+            attach();
+            if (scope === "catalog") this.draft.buttons[this._button] = target;
             target[k] = v;
             if (k === "scrollMode") delete target.hideOnScroll;
             if (
@@ -2132,19 +2614,43 @@ class FloatingNavSettings extends HTMLElement {
           false,
           () =>
             source() +
-            ". Use shared setting removes the local value. More specific overrides still apply.",
+            (direct
+              ? ". Edit directly here. More specific overrides still apply."
+              : ". Reset to inherit a broader default. More specific overrides still apply."),
         );
-        updates.push(() => {
-          caption.textContent = source();
-          toggle.textContent = custom()
-            ? "Use shared setting"
-            : scope === "global"
-              ? "Customize globally"
-              : scope === "catalog"
-                ? "Customize for this button"
-                : "Customize for this " + scope;
-          input.sync(value(), !custom());
-        });
+        const wrap = input.closest(".field"),
+          meta = el("div", wrap, undefined, "scope");
+        wrap.querySelector(".heading").after(meta);
+        meta.append(caption, toggle);
+        const sync = () => {
+          caption.textContent = scope === "global" ? "" : source();
+          toggle.hidden = direct && (scope === "global" || !custom());
+          toggle.textContent =
+            scope === "catalog"
+              ? "Reset"
+              : screenDefault
+                ? custom()
+                  ? "Use all-screen default"
+                  : "Set a " + this._globalScope + "-specific default"
+                : custom()
+                  ? "Use shared setting"
+                  : "Customize for this " + scope;
+          input.sync(value(), !direct && !custom());
+        };
+        if (direct) {
+          const syncMeta = () => {
+            caption.textContent = scope === "global" ? "" : source();
+            toggle.hidden = scope === "global" || !custom();
+          };
+          wrap.addEventListener("input", syncMeta);
+          wrap.addEventListener("change", syncMeta);
+          wrap.addEventListener(
+            "value-changed",
+            () => queueMicrotask(syncMeta),
+            true,
+          );
+        }
+        updates.push(sync);
       }
       refresh();
     };
@@ -2181,22 +2687,40 @@ class FloatingNavSettings extends HTMLElement {
     const catalogNow = () => catalog(this.draft);
     const barIds = Object.keys(this.draft.bars);
     if (!barIds.includes(this._selected)) this._selected = barIds[0];
-    if (this._tab !== "advanced") {
+    if (dockTools) {
+      const pin = dockTools.firstChild;
+      if (inBars && barIds.length) {
+        const barSelect = field(
+          dockTools,
+          "Select a bar",
+          this._selected,
+          (v) => {
+            this._selected = v;
+            this.render();
+          },
+          barIds.map((k) => [k, this.draft.bars[k].name || k]),
+          null,
+          true,
+        );
+        barSelect.title =
+          this._tab === "global" ? "Preview bar" : "Selected bar";
+      }
       field(
-        body,
+        dockTools,
         "Preview theme",
         this._theme || "auto",
         (v) => {
           this._theme = v;
         },
         [
-          ["auto", "Follow Home Assistant theme"],
+          ["auto", "HA theme"],
           ["light", "Light"],
           ["dark", "Dark"],
         ],
-        undefined,
+        null,
         true,
       );
+      dockTools.append(pin);
     }
     if (this._tab === "lab") {
       this.preview = el("div", dock);
@@ -2231,27 +2755,26 @@ class FloatingNavSettings extends HTMLElement {
         },
         "primary",
       );
-      if (barIds.length)
-        field(
-          body,
-          "Select a bar",
-          this._selected,
-          (v) => {
-            this._selected = v;
-            this.render();
-          },
-          barIds.map((id) => [id, this.draft.bars[id].name || id]),
-          undefined,
-          true,
-        );
       const b = this.draft.bars[this._selected];
       if (b) {
         const id = this._selected;
-        field(body, "Name", b.name || id, (v) => {
+        const quick = el("div", body, undefined, "quick");
+        field(quick, "Name", b.name || id, (v) => {
           b.name = v;
+          dockTools.querySelector("select").selectedOptions[0].textContent =
+            v || id;
         });
-        const actions = row(body);
-        button(actions, "Duplicate", () => {
+        const actions = row(quick);
+        const more = button(actions, "More", () => {
+          openPopup(more, menu);
+          menu.querySelector("button")?.focus();
+        });
+        const menu = el("div", actions, undefined, "popup");
+        menu.hidden = true;
+        menu.setAttribute("popover", "auto");
+        more.setAttribute("aria-haspopup", "true");
+
+        button(menu, "Duplicate", () => {
           const key = newId();
           this.draft.bars[key] = {
             ...clone(b),
@@ -2298,7 +2821,7 @@ class FloatingNavSettings extends HTMLElement {
           });
         this.notice = el("p", body);
         button(
-          actions,
+          menu,
           "Delete",
           () => {
             if (
@@ -2314,7 +2837,8 @@ class FloatingNavSettings extends HTMLElement {
           },
           "danger",
         );
-        const preview = row(body);
+        if (this.copyButton) actions.prepend(this.copyButton);
+        const preview = row(quick);
         field(
           preview,
           "Preview screen",
@@ -2333,21 +2857,24 @@ class FloatingNavSettings extends HTMLElement {
         this.preview = el("div", dock);
         const p = block(body, "Position & layout");
         p.open = true;
+        const layout = el("div", p, undefined, "fields");
         for (const [key, label] of [
           ["position", "Position"],
           ["offset", "Vertical offset (px)"],
           ["reserve", "Reserved space (px)"],
         ])
           field(
-            p,
+            layout,
             label,
             b[key] ?? (key === "position" ? "inline" : 0),
             (v) => (b[key] = v),
             choice(key),
           );
-        field(p, "Visible", b.visible !== false, (v) => (b.visible = v));
+        field(layout, "Visible", b.visible !== false, (v) => (b.visible = v));
         const buttons = block(body, "Buttons & order");
         buttons.open = true;
+        const pair = el("div", body, undefined, "paired");
+        pair.append(p, buttons);
         b.buttons ??= [];
         for (let i = 0; i < b.buttons.length; i++) {
           const key = b.buttons[i],
@@ -2399,13 +2926,13 @@ class FloatingNavSettings extends HTMLElement {
         el(
           "p",
           perButton,
-          "Adjust spacing before or after each button, or nudge it horizontally or vertically. For exact placement, select Manual percentage placement in Appearance and set each button’s horizontal percentage. Avoid overlapping touch targets.",
+          "These exceptions apply only to this bar. Edit shared buttons in the Button Library. For exact positions, choose Manual percentage placement in Appearance.",
         );
         for (const key of new Set(b.buttons)) {
           const shared = catalogNow()[key];
           if (!shared) continue;
           const d = block(perButton, shared.name || key);
-          const o = ((b.buttonOverrides ??= {})[key] ??= {});
+          const o = b.buttonOverrides?.[key] || {};
           overrideFields(
             d,
             o,
@@ -2453,6 +2980,9 @@ class FloatingNavSettings extends HTMLElement {
               ["anchorPercent", "Manual horizontal position (%)"],
             ],
             "button",
+            () => {
+              (b.buttonOverrides ??= {})[key] = o;
+            },
           );
           const t = el("textarea", d);
           t.rows = 3;
@@ -2479,7 +3009,7 @@ class FloatingNavSettings extends HTMLElement {
                 throw Error(
                   "Entity bindings and actions belong in the shared catalog.",
                 );
-              b.buttonOverrides[key] = v;
+              (b.buttonOverrides ??= {})[key] = v;
               this.dirty();
               this.render();
             } catch (e) {
@@ -2489,6 +3019,7 @@ class FloatingNavSettings extends HTMLElement {
           });
         }
         const visual = block(body, "Appearance & animation overrides");
+        visual.dataset.appearance = "";
         reset(visual, b, true);
         overrideFields(
           visual,
@@ -2498,21 +3029,26 @@ class FloatingNavSettings extends HTMLElement {
         );
         const screens = block(body, "Screen-specific visibility and behavior");
         screens.open = true;
-        b.screens ??= {};
+
         for (const screen of ["mobile", "tablet", "desktop"]) {
           const d = block(screens, screen[0].toUpperCase() + screen.slice(1));
-          const t = (b.screens[screen] ??= {});
+          const t = b.screens?.[screen] || {};
+          const attach = () => {
+            (b.screens ??= {})[screen] = t;
+          };
           d.dataset.screen = screen;
           reset(d, t);
           const order = field(
             d,
             "Button IDs (comma separated)",
             (t.buttons || b.buttons || []).join(", "),
-            (v) =>
+            (v) => (
+              attach(),
               (t.buttons = v
                 .split(",")
                 .map((x) => x.trim())
-                .filter(Boolean)),
+                .filter(Boolean))
+            ),
           );
           order.title = Object.keys(catalogNow()).join(", ");
           button(d, "Inherit button order", () => {
@@ -2538,9 +3074,10 @@ class FloatingNavSettings extends HTMLElement {
               ...visualFields,
             ],
             "screen",
+            attach,
           );
           button(d, "Reset screen overrides", () => {
-            delete b.screens[screen];
+            delete b.screens?.[screen];
             this.dirty();
             this.render();
           });
@@ -2549,7 +3086,7 @@ class FloatingNavSettings extends HTMLElement {
       } else el("p", body, "Create a navigation bar to begin.");
     } else if (this._tab === "buttons") {
       const top = row(body);
-      el("h3", top, "Shared button catalog", "grow");
+      el("h3", top, "Shared buttons", "grow");
       button(
         top,
         "+ New button",
@@ -2570,8 +3107,18 @@ class FloatingNavSettings extends HTMLElement {
         keys = Object.keys(cats);
       if (!keys.includes(this._button)) this._button = keys[0];
       if (keys.length) {
-        field(
-          body,
+        const library = el("div", body, undefined, "fields");
+        const search = field(
+          library,
+          "Search buttons",
+          "",
+          () => {},
+          null,
+          null,
+          true,
+        );
+        const choose = field(
+          library,
           "Select button",
           this._button,
           (v) => {
@@ -2585,13 +3132,57 @@ class FloatingNavSettings extends HTMLElement {
         this.preview = el("div", dock);
         const id = this._button,
           cur = cats[id];
+        search.oninput = () => {
+          const term = search.value.toLowerCase().trim();
+          const matches = keys.filter((k) =>
+            [cats[k].name, cats[k].icon, cats[k].entity, k]
+              .join(" ")
+              .toLowerCase()
+              .includes(term),
+          );
+          choose.replaceChildren();
+          for (const k of matches) choose.add(new Option(cats[k].name || k, k));
+          choose.value = id;
+          choose.disabled = !matches.length;
+          if (!matches.length)
+            choose.add(new Option("No matching buttons", ""));
+        };
+        search.onkeydown = (e) => {
+          if (e.key === "Enter" && !choose.disabled) {
+            choose.selectedIndex = 0;
+            choose.onchange();
+          }
+        };
+        button(top, "Duplicate", () => {
+          if (this._binding) return;
+          const key = newId();
+          this.draft.buttons[key] = {
+            ...clone(catalogNow()[id]),
+            name: (catalogNow()[id].name || id) + " copy",
+          };
+          this._button = key;
+          this.dirty();
+          this.render();
+        });
+        el(
+          "p",
+          body,
+          "Editing a shared button. Changes apply wherever this button is used. Set exceptions in Navigation Bars.",
+        );
+        const basics = el("div", body, undefined, "fields");
+
+        const local = this.draft.buttons[id] || {};
         const write = (k, v) => {
-          this.draft.buttons[id] ??= {};
+          this.draft.buttons[id] ??= local;
           this.draft.buttons[id][k] = v;
         };
-        field(body, "Label", cur.name || "", (v) => write("name", v));
-        field(body, "Icon", cur.icon || "", (v) => write("icon", v));
-        field(body, "Entity ID", cur.entity || "", async (v) => {
+        field(basics, "Label", cur.name || "", (v) => {
+          write("name", v);
+          const o = [...choose.options].find((o) => o.value === id);
+          if (o) o.textContent = v || id;
+        });
+        field(basics, "Icon", cur.icon || "", (v) => write("icon", v));
+        field(basics, "Entity ID", cur.entity || "", async (v) => {
           write("entity", v);
           write("entityRegistryId", v ? "unresolved" : "");
           if (v && this._hass) {
@@ -2630,13 +3221,13 @@ class FloatingNavSettings extends HTMLElement {
           "Registry association · " + (cur.entityRegistryId || "None"),
           "muted",
         );
-        field(body, "Active state", cur.activeState || "on", (v) =>
+        field(basics, "Active state", cur.activeState || "on", (v) =>
           write("activeState", v),
         );
-        field(body, "Spin when active", cur.spinWhenActive ?? false, (v) =>
+        field(basics, "Spin when active", cur.spinWhenActive ?? false, (v) =>
           write("spinWhenActive", v),
         );
-        const local = (this.draft.buttons[id] ??= {});
+
         overrideFields(
           body,
           local,
@@ -2770,6 +3361,7 @@ class FloatingNavSettings extends HTMLElement {
         showCondition();
         const actions = block(body, "Tap, hold & double-tap actions");
         actions.open = true;
+        const gestures = el("div", actions, undefined, "gestures");
         let routes;
         for (const [k, label] of [
           ["tap_action", "Tap"],
@@ -2777,7 +3369,8 @@ class FloatingNavSettings extends HTMLElement {
           ["double_tap_action", "Double tap"],
         ]) {
           let action = cur[k] || { action: "none" };
-          const d = block(actions, label);
+          const d = block(gestures, label);
+          info(d.querySelector("summary"), label + " action");
           d.open = true;
           const controls = el("div", d),
             advanced = block(d, "Advanced action JSON"),
@@ -2810,7 +3403,7 @@ class FloatingNavSettings extends HTMLElement {
             },
             label + " action",
           );
-          if (picker) info(controls, label + " action");
+
           let select;
           if (!picker || !customElements.get("ha-selector-ui_action")) {
             const fallback = el("div", controls);
@@ -2904,57 +3497,23 @@ class FloatingNavSettings extends HTMLElement {
                   .whenDefined("ha-selector-ui_action")
                   .then(() => nav.remove());
             }
-            const results = el("div", controls);
-            let choices = [];
             const search = field(
               controls,
               "Search destinations",
               "",
               () => {},
-              undefined,
-              undefined,
+              null,
+              null,
               true,
             );
-            controls.append(results);
-            search.oninput = () => {
-              results.replaceChildren();
-              const groups = new Map();
-              for (const item of choices.filter((x) =>
-                (x.title + " " + x.path)
-                  .toLowerCase()
-                  .includes(search.value.toLowerCase()),
-              )) {
-                if (!groups.has(item.group))
-                  groups.set(item.group, block(results, item.group));
-                const group = groups.get(item.group);
-                group.open = !!search.value;
-                const pick = button(
-                  row(group),
-                  item.title + " · " + item.path,
-                  () => {
-                    path.value = item.path;
-                    setPath(item.path, item.id);
-                  },
-                );
-                if (item.icon) {
-                  const icon = el("ha-icon", pick);
-                  icon.icon = item.icon;
-                  pick.prepend(icon);
-                }
-              }
-            };
-            if (this._hass)
-              (routes ??= destinations(this._hass))
-                .then((list) => {
-                  if (search.isConnected) {
-                    choices = list;
-                    search.oninput();
-                  }
-                })
-                .catch(() => {
-                  results.textContent =
-                    "Discovery unavailable. Enter an internal path.";
-                });
+            destinationMenu(
+              search,
+              () => (routes ??= destinations(this._hass)),
+              (item) => {
+                path.value = item.path;
+                setPath(item.path, item.id);
+              },
+            );
           };
           paint();
           button(advanced, "Apply action JSON", () => {
@@ -2975,19 +3534,38 @@ class FloatingNavSettings extends HTMLElement {
           body,
           "Delete button",
           () => {
+            const used = Object.entries(this.draft.bars)
+              .filter(([, b]) =>
+                [b, ...Object.values(b.screens || {})].some(
+                  (s) =>
+                    s.buttons?.includes(id) ||
+                    Object.hasOwn(s.buttonOverrides || {}, id),
+                ),
+              )
+              .map(([k, b]) => b.name || k);
             if (
               !window.confirm(
-                "Remove this button from the shared catalog and all bars?",
+                "Delete " +
+                  (catalogNow()[id].name || id) +
+                  " from the Button Library? " +
+                  (used.length
+                    ? "This also removes it and its local exceptions from " +
+                      used.length +
+                      " bar(s) including screen layouts.\n" +
+                      used.join("\n")
+                    : "No bars currently use it."),
               )
             )
               return;
             this.draft.buttons[id] = null;
             for (const b of Object.values(this.draft.bars)) {
-              b.buttons = (b.buttons || []).filter((k) => k !== id);
-              for (const t of Object.values(b.screens || {}))
-                if (Array.isArray(t.buttons))
-                  t.buttons = t.buttons.filter((k) => k !== id);
+              for (const layer of [b, ...Object.values(b.screens || {})]) {
+                if (Array.isArray(layer.buttons))
+                  layer.buttons = layer.buttons.filter((k) => k !== id);
+                if (layer.buttonOverrides) delete layer.buttonOverrides[id];
+              }
             }
+            this._conditionCache?.delete(id);
             this._button = null;
             this.dirty();
             this.render();
@@ -2999,6 +3577,54 @@ class FloatingNavSettings extends HTMLElement {
       this.preview = el("div", dock);
       const screens = ["all", "mobile", "tablet", "desktop"];
       const scope = this._globalScope || "all";
+      const targetBar = this.draft.bars[this._selected];
+      el(
+        "h3",
+        body,
+        "Editing global defaults · " +
+          (scope === "all" ? "all screens" : scope),
+      );
+      if (targetBar) {
+        const screen = this._previewScreen || "mobile";
+        el(
+          "p",
+          body,
+          "Previewing " +
+            (targetBar.name || this._selected) +
+            " on " +
+            screen +
+            ". Selecting a bar only changes the preview.",
+        );
+        if (
+          [targetBar, targetBar.screens?.[screen]].some(
+            (t) =>
+              t &&
+              (Object.keys(t).some((k) =>
+                visualFields.some(([key]) => k === key),
+              ) ||
+                Object.values(t.buttonOverrides || {}).some(
+                  (x) => Object.keys(x).length,
+                )),
+          )
+        ) {
+          const msg = row(body);
+          el(
+            "span",
+            msg,
+            "Local settings may override these defaults.",
+            "muted",
+          );
+          button(msg, "Review bar overrides", () => {
+            switchTab("bars");
+            const control = this.shadowRoot.querySelector("[data-appearance]");
+            if (control) {
+              control.open = true;
+              control.scrollIntoView({ block: "center" });
+            }
+          });
+        }
+      }
+
       field(
         body,
         "Settings for screen",
@@ -3013,7 +3639,7 @@ class FloatingNavSettings extends HTMLElement {
         true,
       );
       if (scope !== "all") {
-        const target = (this.draft.screenDefaults[scope] ??= {});
+        const target = this.draft.screenDefaults[scope] || {};
         const copy = row(body);
         const select = el("select", copy);
         for (const k of screens.filter((k) => k !== scope)) {
@@ -3044,6 +3670,9 @@ class FloatingNavSettings extends HTMLElement {
           blend(this.draft.appearance, this.draft.motion),
           visualFields,
           "screen",
+          () => {
+            this.draft.screenDefaults[scope] = target;
+          },
         );
         this.drawPreview();
       } else {
@@ -3062,7 +3691,7 @@ class FloatingNavSettings extends HTMLElement {
             ),
             "global",
           );
-          button(d, "Restore " + section + " defaults", () => {
+          button(d, "Reset " + section + " to factory defaults", () => {
             this.draft[section] = {};
             this.dirty();
             this.render();
@@ -3234,7 +3863,32 @@ class FloatingNavSettings extends HTMLElement {
             : "Add shared button"
           : "Configuration JSON or backup file";
       n.setAttribute("aria-label", title);
-      info(n.parentNode, title);
+      const parent = n.closest("details");
+      if (n.tagName === "TEXTAREA" && parent) {
+        if (parent.querySelector("summary").textContent.includes("JSON"))
+          info(parent.querySelector("summary"), "Configuration JSON");
+        else {
+          const heading = el("div", null, undefined, "heading");
+          n.before(heading);
+          const label = el("label", heading, "Override JSON");
+          label.htmlFor = n.id ||= newId();
+          info(heading, "Override JSON");
+        }
+        continue;
+      }
+      const group = el("div", null, undefined, "heading");
+      n.before(group);
+      const l = el(
+        "label",
+        group,
+        n.tagName === "TEXTAREA"
+          ? "Configuration JSON"
+          : n.type === "file"
+            ? "Load backup"
+            : title,
+      );
+      l.htmlFor = n.id ||= newId();
+      info(group, title);
     }
     if (prior && focused) {
       const next = root.querySelectorAll(
@@ -3283,20 +3937,19 @@ class FloatingNavSettings extends HTMLElement {
       el("p", body, "Create a bar before testing motion.");
       return;
     }
-    field(
+    const current = this.draft.bars[this._selected];
+    el(
+      "h3",
       body,
-      "Select a bar",
-      this._selected,
-      (v) => {
-        this._selected = v;
-        this.render();
-      },
-      barIds.map((k) => [k, this.draft.bars[k].name || k]),
-      null,
-      true,
+      "Editing " +
+        (current.name || this._selected) +
+        " · " +
+        (this._previewScreen || "mobile") +
+        " motion",
     );
+    const controls = el("div", body, undefined, "fields");
     field(
-      body,
+      controls,
       "Preview screen",
       this._previewScreen || "mobile",
       (v) => {
@@ -3308,7 +3961,7 @@ class FloatingNavSettings extends HTMLElement {
       true,
     );
     field(
-      body,
+      controls,
       "Preview position",
       this._labPosition || "saved",
       (v) => {
@@ -3323,7 +3976,20 @@ class FloatingNavSettings extends HTMLElement {
       body,
       "Position only affects this simulation. Motion changes below edit this screen’s draft. Inline and always-visible bars remain visible.",
     );
-    const tools = row(body);
+    const tools = el("div", body, undefined, "transport");
+    controls.before(tools);
+    tools.setAttribute("role", "group");
+    tools.setAttribute("aria-label", "Simulation only");
+    const symbols = [
+      "eye-off-outline",
+      "eye-outline",
+      "play",
+      "arrow-down",
+      "arrow-up",
+      "stop",
+      "repeat",
+      "restore",
+    ];
     for (const [label, fn] of [
       [
         "Test hide",
@@ -3352,9 +4018,11 @@ class FloatingNavSettings extends HTMLElement {
       ],
       ["Reset to visible", () => this.drawPreview()],
     ]) {
-      button(tools, label, () => {
+      const control = button(tools, label, () => {
         if (this.lab && this.lab.options.mode !== "always") fn();
       });
+      iconButton(control, "mdi:" + symbols.shift());
+      if (label === "Test complete cycle") control.className = "primary";
     }
     const simulator = el("div", body);
     simulator.style.cssText =
@@ -3368,10 +4036,11 @@ class FloatingNavSettings extends HTMLElement {
     };
     const bar = this.draft.bars[this._selected],
       screen = this._previewScreen || "mobile";
-    bar.screens ??= {};
+    const local = bar.screens?.[screen] || {};
+    body.dataset.screen = screen;
     overrideFields(
       body,
-      (bar.screens[screen] ??= {}),
+      local,
       blend(
         this.draft.appearance,
         this.draft.motion,
@@ -3382,6 +4051,9 @@ class FloatingNavSettings extends HTMLElement {
         ([k]) => !visualKeys.has(k) || ["opacity", "hiddenOpacity"].includes(k),
       ),
       "screen",
+      () => {
+        (bar.screens ??= {})[screen] = local;
+      },
     );
     this.drawPreview();
   }
@@ -3399,7 +4071,18 @@ class FloatingNavSettings extends HTMLElement {
               (Number(bp.tabletMax) || 1023) + 1,
               (Number(bp.mobileMax) || 767) + 2,
             );
-    const o = resolve(this.draft, { bar_id: this._selected }, w),
+    const o =
+        this._tab === "buttons"
+          ? resolve(
+              {
+                ...this.draft,
+                screenDefaults: {},
+                bars: { library: { buttons: [], position: "inline" } },
+              },
+              { bar_id: "library" },
+              w,
+            )
+          : resolve(this.draft, { bar_id: this._selected }, w),
       dark = isDark(this._hass, this._theme);
     if (
       this._tab === "lab" &&

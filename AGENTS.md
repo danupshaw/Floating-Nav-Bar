@@ -4,13 +4,13 @@ Apply this checklist to every update distributed to users, including hotfixes. R
 
 1. Choose one release number (X.Y.Z). Synchronize the integration manifest, dashboard version shown to users, distribution metadata, and bundled assets wherever the project declares a version. Check the built package as well as the source. Keep storage schema versions independent of release numbers.
 2. Before publishing, upgrade a populated test installation in place from the previous distributed version. When moving from commit-based Marketplace installs to numbered releases, also test that upgrade path. Record the starting version, representative settings and history, then compare after the update and restart. Preserve configuration entries, entity identities, user selections, and recorded history. For battery history, verify older readings and maintenance records remain accessible and new records continue under the same device. Apply each check to the features the project provides. Resolve data loss before publication.
-3. Tag the tested commit with its release number (normally vX.Y.Z) and publish a GitHub Release for that tag. Verify the published tag resolves to the tested commit and any attached installable files match the tested build. Mark test releases as prereleases. Issue corrections under a new version.
+3. Tag the tested commit with its release number (normally vX.Y.Z) and publish a GitHub Release for that tag. Verify the published tag resolves to the tested commit and any attached installable files match the tested build. Publish regular numbered releases, including during development. Use a prerelease only when explicitly requested. Issue corrections under a new version.
 4. For Marketplace projects, refresh repository information in a test Home Assistant instance. Check that the available update displays the actual release number, install through Marketplace, and verify the installed number against the integration and dashboard wherever present. Record the displayed values and the upgrade outcome. A commit hash, stale number or missing update keeps Marketplace verification open.
 5. Report any pending live checks explicitly. Mark the update verified only after the applicable checks pass. For projects distributed outside Marketplace, record the distribution channel and verify its installed version.
 
 ## Marketplace release channel
 
-For ordinary Marketplace updates, publish a numbered, non-draft GitHub Release on the standard channel with the tested JavaScript attached. Keep test-only builds on the prerelease channel. A prerelease alone cannot fulfill a standard-channel update request. Verify the eligible release list and the update entity separately from the GitHub release list.
+For ordinary Marketplace updates, publish a numbered, non-draft GitHub Release on the standard channel with the tested JavaScript attached. A prerelease alone cannot fulfill a standard-channel update request. Verify the eligible release list and the update entity separately from the GitHub release list.
 
 ## Marketplace update notes
 
@@ -27,3 +27,7 @@ Floating Nav Bar owns visibility, opacity, transforms, and interaction gating th
 ## Frontend release checks
 
 Keep dashboard resolution distinct from factory initialization. Never substitute starter actions on a failed read. Preserve the saved ID and configuration scope. Prefer native Home Assistant selectors and permission-aware discovery. Exercise the distributed card with real Bubble Card markup and measure rendered controls. Identify mocked services, selector doubles and untested devices explicitly.
+
+## Configuration scope
+
+Keep the Button Library independent of bar selection. Edit authoritative library and all-screen global fields directly. Keep local exceptions within bars and their screen scopes. Tests must distinguish preview selection from edit scope and cover copies, references and resets.

@@ -26,7 +26,7 @@ fixture = """
  window.add=c=>{const a=document.createElement('floating-nav-bar');a.setConfig(c);a.hass=h;document.body.append(a);return a};
  window.m=document.createElement('floating-nav-settings');m.hass=h;document.body.append(m);m.setConfig({settings:data});
  window.tab=name=>{m._tab=name;m.render()};
- window.btn=label=>[...m.shadowRoot.querySelectorAll('button')].find(b=>b.textContent===label);
+ window.btn=label=>[...m.shadowRoot.querySelectorAll('button')].find(b=>b.textContent===label||b.getAttribute("aria-label")===label);
  window.q=s=>m.shadowRoot.querySelector(s);
  window.box=n=>n.getBoundingClientRect().toJSON();
  window.item=i=>a.child.shadowRoot.querySelector('.fnb-item-'+i);
@@ -99,7 +99,7 @@ with sync_playwright() as p:
     t.wait_for_timeout(100)
     load()
     assert ev("!data.bars.third&&data.bars.true.name==='Renamed'")
-    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});tab('buttons');m._button='star';m.render();const select=type=>[...m.shadowRoot.querySelectorAll('ha-selector')].find(n=>type in n.selector&&!n.disabled);select('icon').dispatchEvent(new CustomEvent('value-changed',{detail:{value:'mdi:test'}}));select('color_rgb').dispatchEvent(new CustomEvent('value-changed',{detail:{value:[1,2,3]}}));return m.draft.buttons.star.icon==='mdi:test'&&m.draft.buttons.star.activeColor==='#010203'&&!!select('ui_action')&&!!select('entity')}""")
+    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});tab('buttons');m._button='star';m.render();const select=type=>[...m.shadowRoot.querySelectorAll('ha-selector')].find(n=>type in n.selector&&!n.disabled);select('icon').dispatchEvent(new CustomEvent('value-changed',{detail:{value:'mdi:test'}}));q('ha-selector[aria-label="Active color"]').dispatchEvent(new CustomEvent('value-changed',{detail:{value:[1,2,3]}}));return m.draft.buttons.star.icon==='mdi:test'&&m.draft.buttons.star.activeColor==='#010203'&&!!select('ui_action')&&!!select('entity')}""")
     ev("window.cfg="+__import__("json").dumps(cfg))
     ev("""()=>{window.a=add(cfg);window.b=add({...cfg,bar_id:'second'});window.nested=document.createElement('div');nested.style='overflow:auto;height:80px';nested.innerHTML='<div style="height:500px"></div>';document.body.append(nested)}""")
     t.wait_for_timeout(200)
@@ -114,5 +114,65 @@ with sync_playwright() as p:
     assert ev("()=>{a.onScroll(120);return a.bar.inert&&getComputedStyle(a.bar).transitionDuration==='0s'}")
     assert ev("""()=>{tab('bars');const toggle=btn('Customize for this bar');const sec=toggle.closest('details');sec.open=true;sec.parentElement.open=true;toggle.scrollIntoView();const y=scrollY;toggle.click();toggle.click();return sec.open&&toggle.isConnected&&Math.abs(scrollY-y)<2}""")
     assert ev("""async()=>{const original=h.callWS;h.callWS=async req=>req.type==='lovelace/config/save'?{}:original(req);m.draft.bars.true.name='Conflict';m.dirty();await m.save();return m._dirty&&m._status.startsWith('Save failed')}""")
+    # The standard Sections view sets a 500px cap in the surrounding host.
+    load()
+    assert ev("""async()=>{
+      const host=document.createElement('hui-sections-view'),outer=host.attachShadow({mode:'open'});
+      outer.innerHTML='<div style="max-width:var(--ha-view-sections-column-max-width,500px)"></div>';
+      document.body.append(host);let card=document.createElement('floating-nav-settings');
+      const view={path:'one',type:'sections',max_columns:1,sections:[{cards:[{type:'custom:floating-nav-settings'}]}]};
+      card.hass={...h,callWS:async()=>({views:[view]})};card.setConfig({settings:data});
+      const col=outer.firstChild;col.append(card);await wait();
+      const w=box(card).width;card.remove();const original=box(col).width;
+      view.sections[0].cards.push({type:'markdown'});col.append(card);await wait();
+      const mixed=box(card).width;host.remove();return w>1000&&original===500&&mixed===500
+    }""")
+    ev("""()=>{window.all=s=>[...m.shadowRoot.querySelectorAll(s)];window.fieldBy=title=>all('input,select').find(n=>n.getAttribute('aria-label')===title);
+    window.setField=(title,value)=>{let n=fieldBy(title);n.value=value;(n.onchange||n.oninput)()};
+    window.snapshot=JSON.stringify(m.draft);btn('Global Defaults').click();setField('Select a bar','second');btn('Motion Laboratory').click();btn('Test hide').click();btn('Reset to visible').click();btn('Button Library').click();btn('Navigation Bars').click()}""")
+    assert ev("m._selected==='second'&&m._tab==='lab'&&JSON.stringify(m.draft)===snapshot")
+    assert ev("""()=>{tab('global');const w=fieldBy('Max width (px)');if(w.disabled)return false;setField('Max width (px)','440');
+    setField('Settings for screen','tablet');btn('Set a tablet-specific default').click();
+    setField('Max width (px)','390');const effective=()=>resolve(m.draft,{bar_id:'second'},820).width;
+    if(effective()!==390)return false;btn('Use all-screen default').click();return effective()===440&&!m.draft.bars.second.width}""")
+    ev("""()=>{for(let i=0;i<80;i++)h.panels['panel-'+i]={title:'Example '+i};
+    const b=m.draft.buttons.star;b.tap_action={action:'navigate',navigation_path:'/test'};Object.assign(b,{darkButtonColor:'#071829',spinWhenActive:true,hold_action:{...b.tap_action},double_tap_action:{...b.tap_action}});
+    m._button='star';tab('buttons')}""")
+    assert ev("""()=>{const i=fieldBy('Entity ID'),label=i.closest('.field').querySelector('label'),help=label.nextElementSibling;
+     return box(help).left-box(label).right<9&&q('.gestures summary .info').getAttribute('aria-label')==='About Tap action'&&!fieldBy('Active color').disabled&&!btn('Customize for this button')}""")
+    for index,gesture in enumerate(['tap_action','hold_action','double_tap_action']):
+        search=t.locator('input[aria-label="Search destinations"]').nth(index)
+        search.evaluate("n=>n.scrollIntoView({block:'center'})",timeout=2000)
+        before=ev("box(m).height")
+        search.click(timeout=3000)
+        t.wait_for_timeout(60)
+        assert ev("""()=>{const list=q('[role=listbox]:not([hidden])');return list&&list.scrollHeight>list.clientHeight&&list.clientHeight<=320}"""),gesture
+        assert ev("box(m).height")==before
+        search.fill("Example 72")
+        search.press("ArrowDown")
+        search.press("Enter")
+        assert ev("k=>m.draft.buttons.star[k].navigation_path",gesture)=='/panel-72'
+    assert ev("""()=>{btn('Duplicate').click();const a=m.draft.buttons.star,b=m.draft.buttons[m._button];
+     return m._button!=='star'&&a!==b&&b.tap_action!==a.tap_action&&JSON.stringify({...b,name:a.name})===JSON.stringify(a)}""")
+    assert ev("""()=>{setField('Label','Replica');window.copyId=m._button;tab('bars');const add=q('select[aria-label="Add shared button"]');add.value=copyId;btn('Add button').click();
+      const o=all('details').find(x=>x.querySelector('summary').textContent.startsWith('Replica'));const size=o.querySelector('input[aria-label="Icon size (px)"]');size.closest('.field').querySelector('.scope button').click();size.value='35';size.oninput();
+      return m.draft.bars.second.buttons.includes(copyId)&&m.draft.bars.second.buttonOverrides[copyId].iconSize===35&&!m.draft.buttons[copyId].iconSize}""")
+    assert ev("""()=>{tab('buttons');let warning;window.confirm=t=>{warning=t;return false};btn('Delete button').click();return warning.includes('Secondary')&&!!m.draft.buttons[copyId]}""")
+    assert ev("""()=>{const input=fieldBy('Icon color');const colors=input.closest('.colors');colors.querySelector('button').click();colors.querySelector('.fallback').click();
+      [...colors.querySelectorAll('.palette-row')].find(n=>n.textContent==='red').click();return m.draft.buttons[copyId].iconColor==='#ff0000'}""")
+    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});customElements.define('ha-selector-ui_color',class extends HTMLElement{});
+    m.style.setProperty('--primary-color','#123456');m.render();let colors=fieldBy('Active color').closest('.colors');
+    colors.querySelector('button').click();const palette=colors.querySelector('ha-selector[aria-label="Active color named colors"]');
+    palette.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'primary'}}));
+    colors.querySelector('button').click();return m.draft.buttons[copyId].activeColor==='#123456'&&fieldBy('Active color').value==='#123456'&&palette.hidden}""")
+    for width,height in [(320,660),(390,844),(844,390),(820,1180),(1280,720)]:
+        t.set_viewport_size({'width':width,'height':height})
+        for name in ['bars','buttons','lab','global','advanced']:
+            dimensions=ev("""name=>{tab(name);const compact=all('details:not([open])').filter(x=>box(x).height>0)[0];const height=compact?box(compact).height:0;
+            const card=q('ha-card');const overflow=card.scrollWidth-card.clientWidth;const pane=q('.paired');
+            return [overflow,height,pane&&box(pane.children[0]).top===box(pane.children[1]).top]}""",name)
+            assert dimensions[0]<=1 and dimensions[1]<=56,(name,width,dimensions)
+            if name=='bars': assert dimensions[2]==(width>=800)
+    print("Management center checks passed")
     assert not errors,errors
     print("Browser checks passed")

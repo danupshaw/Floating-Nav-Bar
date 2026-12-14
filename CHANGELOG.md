@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.6 — Management center
+
+v0.2.6 — Find Navigation Bars, Button Library and Backup & Restore in a more compact editor. Search and duplicate shared buttons, edit global defaults directly, choose named colors and test motion for the selected bar. Existing configurations are preserved.
+
+- Adjust the width of dedicated settings views and use responsive field groups, compact disclosures and adjacent help.
+- Keep per-bar exceptions separate from library values. Retain storage schema 2.
+
 ## 0.2.5 — Marketplace versioning
 
 v0.2.5 — Install this update to switch from a commit identifier to a numbered Marketplace release. Reload the frontend after installation. Existing bars, buttons and settings are preserved.

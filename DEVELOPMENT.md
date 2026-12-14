@@ -7,7 +7,7 @@
 - Preserve existing installation and release mechanisms. Manual testing may still be required; unfinished work may remain untested without generating recurring emails.
 - Do not add automatic validation workflows merely to implement this policy; this repository currently has no workflow directory on its default branch.
 
-## Reproduce the 0.2.5 checks
+## Reproduce the 0.2.6 checks
 
 Run from the repository root with the previous commit available in Git history. The distributable is floating-nav-bar.js in the root, as named by hacs.json. Storage schema 2 is independent of the release number.
 
@@ -23,3 +23,9 @@ The Chromium run used Bubble Card v3.4.3, synthetic storage and registry data, s
 The previous bottom group could have zero height with absolute children. Constrain the bottom container, alignment lane and group as a unit. Keep generated CSS numeric or validated. Recreate changed Bubble Card configurations to prevent stale actions. Preserve the child on unchanged signatures. Verify against the real dependency when updating it.
 
 Pending checks include the live HA picker menus, permissions and saves, physical touch targets, dashboard containing blocks, Companion App, and the actual Marketplace update. Use a test installation with the previous build. Record installed and available versions, inspect Settings → Updates and compare the summary with RELEASE_NOTES.md before installation. Check that the release tag, downloaded JavaScript and displayed version agree after reload. Compare saved settings and installed instances. A hash remains unverified.
+
+## Management center coverage
+
+Run tests/browser.py with PREVIOUS_REF set to 59f724c for the v0.2.5 upgrade and 0801482 for the older commit build. The additional checks cover a simulated Sections width constraint, cleanup in a mixed view, shared button IDs and copies, bar exceptions, delete confirmation, direct global edits, screen inheritance, named swatches, the three gesture menus with 83 entries, keyboard selection, and container widths down to 320 pixels.
+
+The dedicated view adjustment temporarily sets --ha-view-sections-column-max-width on the enclosing hui-sections-view only after checking the saved layout. Other layouts retain their width. Recheck this frontend hook when Home Assistant changes its Sections implementation. Color selectors use the native ui_color and color_rgb schemas. Resolve named colors from theme variables and store normalized hex. The browser harness substitutes selector events and the outer layout. It cannot verify native menus, an actual Marketplace installation, or the Companion App.

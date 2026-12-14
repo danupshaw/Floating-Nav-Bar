@@ -1,5 +1,10 @@
 # Roadmap
 
+## 0.2.6 — Management center
+
+- Verify the wider layout in a live dedicated Sections dashboard and the compact controls in the iOS Companion App.
+- Check native picker menus and physical touch behavior across supported themes.
+
 ## 0.2.5 — standard Marketplace channel
 
 - Verify the offered release, update notes and installed version on a previously commit-based installation.
