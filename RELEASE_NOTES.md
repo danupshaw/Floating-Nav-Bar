@@ -1,5 +1,5 @@
-# Release notes — v0.2.2
+# Release notes — v0.2.3
 
-v0.2.2 — Individual button spacing, horizontal/vertical nudges and manual percentage placement. Shared scroll event routing with independent per-bar visibility controllers: always visible, hide during scrolling, or hide down/show up. Legacy hideOnScroll preferences remain supported. No legacy opacity helpers or Card-mod classes required. Development candidate; real-device and numbered Marketplace release checks pending.
+v0.2.3 — Keep expanded settings open during customization, reserve scroll clearance for the pinned preview, and add Restore & Save / Merge & Save with Home Assistant save and readback verification. Existing settings and previews remain supported.
 
-68 configuration and visibility assertions passed; JavaScript syntax passed. No live Home Assistant writes. Browser/Companion app regression, populated upgrade and numbered Marketplace release verification pending.
+77 configuration assertions and JavaScript syntax passed. Live UI, save/readback, populated upgrade and numbered release checks pending.

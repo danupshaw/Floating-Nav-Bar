@@ -3,8 +3,8 @@ import {readFileSync} from "node:fs";
 import vm from "node:vm";
 const src=readFileSync(new URL("../floating-nav-bar.js",import.meta.url),"utf8");
 const context=vm.createContext({});
-vm.runInContext(src.split("const clone=x=>")[0]+src.slice(src.indexOf("function bindIdentity"),src.indexOf("async function registryEntries"))+"\nglobalThis.api={resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS};",context);
-const {resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS}=context.api;
+vm.runInContext(src.split("const clone=x=>")[0]+src.slice(src.indexOf("function bindIdentity"),src.indexOf("async function registryEntries"))+"\nglobalThis.api={resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings,previewClearance};",context);
+const {resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings,previewClearance}=context.api;
 assert.equal(resolve().items.length,3);
 assert.equal(resolve({profiles:{top:{offset:72}}}).offset,72);
 assert.equal(resolve({appearance:{width:650}},{overrides:{width:400}}).width,400);
@@ -81,4 +81,9 @@ assert.equal(buttonPlacement({offsetX:500,anchorPercent:150}).anchor,100);
 assert.equal(placementCSS({anchorPercent:25},true).includes("left:25%"),true);
 assert.equal(placementCSS({anchorPercent:25},false).includes("position:absolute"),false);
 assert.equal(resolve({appearance:{distribution:"manual"}},{},390).items[1].anchorPercent,50);
-console.log("68 configuration and visibility assertions passed");
+
+
+const original={bars:{a:{name:"Keep"}},buttons:{b:{name:"Keep"}},appearance:{width:444}};
+const merged=mergePresetSettings(original,{bars:{a:{name:"Replace"},c:{name:"New"}},buttons:{b:{name:"Replace"},d:{name:"New"}}});
+assert.equal(merged.bars.a.name,"Keep");assert.equal(merged.bars.c.name,"New");assert.equal(merged.buttons.b.name,"Keep");assert.equal(merged.buttons.d.name,"New");assert.equal(merged.appearance.width,444);assert.equal(Object.keys(original.bars).length,1);assert.throws(()=>mergePresetSettings(original,[]));assert.equal(previewClearance(95,true),127);assert.equal(previewClearance(95,false),0);
+console.log("77 configuration and visibility assertions passed");

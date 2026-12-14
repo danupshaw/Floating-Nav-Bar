@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.2.3
+- Preserve disclosure state and update inheritance controls in place.
+- Measure pinned preview clearance and clean up resize observer.
+- Add immediate verified save for backup restoration and preset merge.
+- Verify on mobile and desktop; publish numbered release after live checks.
+
 ## 0.2.2 — visibility and placement reliability
 - Shared scroll routing, independent visibility state, signed scroll deltas, configurable return delay, listener cleanup and legacy migration.
 - Individual placement, spacing and offsets; verify Bubble Card layout in desktop and iOS.

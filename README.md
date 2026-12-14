@@ -1,8 +1,8 @@
 # Floating Nav Bar
 
-**v0.2.2 — Navigation Management Center (development candidate)**
+**v0.2.3 — Navigation Management Center (development candidate)**
 
-v0.2.2 — Individual button spacing, horizontal/vertical nudges and manual percentage placement. Shared scroll event routing with independent per-bar visibility controllers: always visible, hide during scrolling, or hide down/show up. Legacy hideOnScroll preferences remain supported. No legacy opacity helpers or Card-mod classes required. Development candidate; real-device and numbered Marketplace release checks pending.
+v0.2.3 — Keep expanded settings open during customization, reserve scroll clearance for the pinned preview, and add Restore & Save / Merge & Save with Home Assistant save and readback verification. Existing settings and previews remain supported.
 
 Development candidate. Live rendering, persistence, populated upgrade, and numbered Marketplace release checks remain pending.
 
@@ -39,6 +39,8 @@ Choose Global defaults → Settings for screen → All, Mobile, Tablet or Deskto
 
 ## Backup and presets
 
+Restore & Save replaces the current configuration after confirmation and immediately saves it. Merge & Save adds missing bars and buttons without replacing existing entries and immediately saves. Both use the normal conflict check and readback verification. Draft-only options remain available. A failed save leaves the draft unsaved and reports the error.
+
 Open Backup & restore to download settings as JSON, load a file or paste JSON. Merge presets adds only missing bar/button identifiers; it does not overwrite existing entries. Restore backup replaces the unsaved draft; Save changes is required to persist either operation. Keep personal preset files private. Button conditional visibility is optional: leave the entity blank to always display the button. A required state controls when it appears.
 
 ## Button placement and scrolling
@@ -67,7 +69,7 @@ Settings are stored in the existing Lovelace dashboard. Active bars read shared 
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.2 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.3 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## Status, tests and roadmap
 
