@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4 — prerelease
+
+v0.2.4 — Save and copy the selected bar, reset imported styling to shared defaults, and adjust alignment, sizing, borders and button placement. Preview light and dark button states, browse navigation destinations and test scrolling in Motion Laboratory. Existing settings are retained.
+
+- Replace speculative starter rendering with saved dashboard lookup and explicit diagnostics.
+- Correct Bubble Card group sizing and stale controls. Preserve schema 2 and legacy profile migration.
+- Add state previews, native selectors, scoped appearance resets, help dialogs, verified copy and grouped backup controls.
+
 ## 0.2.3 — development candidate
 
 v0.2.3 — Keep expanded settings open during customization, reserve scroll clearance for the pinned preview, and add Restore & Save / Merge & Save with Home Assistant save and readback verification. Existing settings and previews remain supported.

@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.2.4 — prerelease
+
+- Test native selectors and on-device rendering in Home Assistant and iOS.
+- Confirm the numbered release, Settings update notes and upgrade from the commit build before stable distribution.
+- Check heavily constrained layouts, transformed ancestors and overlapping manual targets.
+
 ## 0.2.3
 - Preserve disclosure state and update inheritance controls in place.
 - Measure pinned preview clearance and clean up resize observer.

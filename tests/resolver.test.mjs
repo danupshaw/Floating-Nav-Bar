@@ -1,89 +1,358 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import { readFileSync } from "node:fs";
 import vm from "node:vm";
-const src=readFileSync(new URL("../floating-nav-bar.js",import.meta.url),"utf8");
-const context=vm.createContext({});
-vm.runInContext(src.split("const clone=x=>")[0]+src.slice(src.indexOf("function bindIdentity"),src.indexOf("async function registryEntries"))+"\nglobalThis.api={resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings,previewClearance};",context);
-const {resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings,previewClearance}=context.api;
-assert.equal(resolve().items.length,3);
-assert.equal(resolve({profiles:{top:{offset:72}}}).offset,72);
-assert.equal(resolve({appearance:{width:650}},{overrides:{width:400}}).width,400);
-assert.equal(resolve({}, {overrides:{opacity:9,width:-1}}).opacity,1);
-assert.equal(resolve({}, {profile:"desktop_top"}).position,"inline");
-assert.ok(Object.values(DEFAULTS.buttons).every(b=>!b.entity&&!b.entityRegistryId));
-const saved={appearance:{width:680},profiles:{top:{buttons:["custom"]}},buttons:{custom:{name:"Custom",icon:"mdi:lightbulb",entity:"light.example",entityRegistryId:"stable-a",tap_action:{action:"more-info"}}}};
-const snapshot=JSON.stringify(saved);
-const b=resolve(saved).items[0];
-assert.equal(b.name,"Custom");assert.equal(resolve(saved).width,680);
-assert.equal(bindIdentity(b,[{id:"stable-a",entity_id:"light.renamed"},{id:"stable-b",entity_id:"light.example"}]).entity,"light.renamed");
-const gone=bindIdentity(b,[{id:"stable-b",entity_id:"light.example"}]);
-assert.equal(gone.entity,undefined);
-assert.equal(safeButton(gone,{"light.example":{state:"on"}},resolve(saved),0).tap_action.action,"none");
-assert.equal(safeButton({entity:"light.example",tap_action:{action:"navigate",navigation_path:"/lovelace"}},{},resolve(),0).tap_action.action,"navigate");
-assert.equal(safeButton({entity:"light.example",hold_action:{action:"toggle"}},{},resolve(),0).hold_action.action,"none");
-assert.equal(JSON.stringify(saved),snapshot);
-assert.equal(resolve({...saved,buttons:{...saved.buttons,newDevice:{name:"New",entity:"light.new"}}}).items.length,1);
+const src = readFileSync(
+  new URL("../floating-nav-bar.js", import.meta.url),
+  "utf8",
+);
+const context = vm.createContext({});
+vm.runInContext(
+  src.split("const clone")[0] +
+    src.slice(
+      src.indexOf("function bindIdentity"),
+      src.indexOf("async function registryEntries"),
+    ) +
+    "\nglobalThis.api={resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings,previewClearance};",
+  context,
+);
+const {
+  resolve,
+  safeButton,
+  DEFAULTS,
+  bindIdentity,
+  migrateSettings,
+  screenClass,
+  applySettingsSave,
+  VisibilityController,
+  buttonPlacement,
+  scrollDelta,
+  placementCSS,
+  mergePresetSettings,
+  previewClearance,
+} = context.api;
+assert.equal(resolve().items.length, 3);
+assert.equal(resolve({ profiles: { top: { offset: 72 } } }).offset, 72);
+assert.equal(
+  resolve({ appearance: { width: 650 } }, { overrides: { width: 400 } }).width,
+  400,
+);
+assert.equal(resolve({}, { overrides: { opacity: 9, width: -1 } }).opacity, 1);
+assert.equal(resolve({}, { profile: "desktop_top" }).position, "inline");
+assert.ok(
+  Object.values(DEFAULTS.buttons).every(
+    (b) => !b.entity && !b.entityRegistryId,
+  ),
+);
+const saved = {
+  appearance: { width: 680 },
+  profiles: { top: { buttons: ["custom"] } },
+  buttons: {
+    custom: {
+      name: "Custom",
+      icon: "mdi:lightbulb",
+      entity: "light.example",
+      entityRegistryId: "stable-a",
+      tap_action: { action: "more-info" },
+    },
+  },
+};
+const snapshot = JSON.stringify(saved);
+const b = resolve(saved).items[0];
+assert.equal(b.name, "Custom");
+assert.equal(resolve(saved).width, 680);
+assert.equal(
+  bindIdentity(b, [
+    { id: "stable-a", entity_id: "light.renamed" },
+    { id: "stable-b", entity_id: "light.example" },
+  ]).entity,
+  "light.renamed",
+);
+const gone = bindIdentity(b, [{ id: "stable-b", entity_id: "light.example" }]);
+assert.equal(gone.entity, undefined);
+assert.equal(
+  safeButton(gone, { "light.example": { state: "on" } }, resolve(saved), 0)
+    .tap_action.action,
+  "none",
+);
+assert.equal(
+  safeButton(
+    {
+      entity: "light.example",
+      tap_action: { action: "navigate", navigation_path: "/lovelace" },
+    },
+    {},
+    resolve(),
+    0,
+  ).tap_action.action,
+  "navigate",
+);
+assert.equal(
+  safeButton(
+    { entity: "light.example", hold_action: { action: "toggle" } },
+    {},
+    resolve(),
+    0,
+  ).hold_action.action,
+  "none",
+);
+assert.equal(JSON.stringify(saved), snapshot);
+assert.equal(
+  resolve({
+    ...saved,
+    buttons: {
+      ...saved.buttons,
+      newDevice: { name: "New", entity: "light.new" },
+    },
+  }).items.length,
+  1,
+);
 
-
-const legacy={appearance:{width:640},profiles:{custom:{buttons:["custom"],position:"bottom"}},buttons:{custom:{name:"Custom",entity:"light.example",entityRegistryId:"a"}}};
-const legacySnapshot=JSON.stringify(legacy), migrated=migrateSettings(legacy);
-assert.equal(JSON.stringify(legacy),legacySnapshot);
-assert.equal(resolve(legacy,{profile:"custom"}).items[0].name,"Custom");
-assert.equal(resolve(migrated,{bar_id:"custom"}).width,640);
-migrated.bars.custom.name="Renamed";
-assert.equal(resolve(migrated,{bar_id:"custom"}).name,"Renamed");
-migrated.bars.custom.screens={mobile:{visible:false},desktop:{position:"inline",buttonOverrides:{custom:{icon:"mdi:star"}}}};
-assert.equal(resolve(migrated,{bar_id:"custom"},390).visible,false);
-assert.equal(resolve(migrated,{bar_id:"custom"},1280).position,"inline");
-assert.equal(resolve(migrated,{bar_id:"custom"},800).position,"bottom");
-assert.equal(resolve(migrated,{bar_id:"custom",overrides:{width:400}},390).width,400);
-assert.equal(screenClass({breakpoints:{mobileMax:600,tabletMax:1100}},800),"tablet");
-assert.equal(resolve(migrated,{bar_id:"custom"},1280).items[0].icon,"mdi:star");
-assert.equal(resolve({buttons:{overview:null}},{}).items.length,2);
-const dashboard={views:[{cards:[{type:"custom:floating-nav-settings",settings:legacy},{type:"markdown",content:"keep"}]}]};
-assert.equal(applySettingsSave(dashboard,legacy,migrated).views[0].cards[1].content,"keep");
-assert.equal(JSON.stringify(dashboard.views[0].cards[0].settings),legacySnapshot);
-assert.throws(()=>applySettingsSave(dashboard,{},migrated));
-assert.throws(()=>applySettingsSave({views:[]},legacy,migrated));
-assert.equal(bindIdentity({visibleWhen:{entity:"binary_sensor.old",registryId:"id",state:"on"}},[{id:"id",entity_id:"binary_sensor.new"}]).visibleWhen.entity,"binary_sensor.new");
+const legacy = {
+  appearance: { width: 640 },
+  profiles: { custom: { buttons: ["custom"], position: "bottom" } },
+  buttons: {
+    custom: { name: "Custom", entity: "light.example", entityRegistryId: "a" },
+  },
+};
+const legacySnapshot = JSON.stringify(legacy),
+  migrated = migrateSettings(legacy);
+assert.equal(JSON.stringify(legacy), legacySnapshot);
+assert.equal(resolve(legacy, { profile: "custom" }).items[0].name, "Custom");
+assert.equal(resolve(migrated, { bar_id: "custom" }).width, 640);
+migrated.bars.custom.name = "Renamed";
+assert.equal(resolve(migrated, { bar_id: "custom" }).name, "Renamed");
+migrated.bars.custom.screens = {
+  mobile: { visible: false },
+  desktop: {
+    position: "inline",
+    buttonOverrides: { custom: { icon: "mdi:star" } },
+  },
+};
+assert.equal(resolve(migrated, { bar_id: "custom" }, 390).visible, false);
+assert.equal(resolve(migrated, { bar_id: "custom" }, 1280).position, "inline");
+assert.equal(resolve(migrated, { bar_id: "custom" }, 800).position, "bottom");
+assert.equal(
+  resolve(migrated, { bar_id: "custom", overrides: { width: 400 } }, 390).width,
+  400,
+);
+assert.equal(
+  screenClass({ breakpoints: { mobileMax: 600, tabletMax: 1100 } }, 800),
+  "tablet",
+);
+assert.equal(
+  resolve(migrated, { bar_id: "custom" }, 1280).items[0].icon,
+  "mdi:star",
+);
+assert.equal(resolve({ buttons: { overview: null } }, {}).items.length, 2);
+const dashboard = {
+  views: [
+    {
+      cards: [
+        { type: "custom:floating-nav-settings", settings: legacy },
+        { type: "markdown", content: "keep" },
+      ],
+    },
+  ],
+};
+assert.equal(
+  applySettingsSave(dashboard, legacy, migrated).views[0].cards[1].content,
+  "keep",
+);
+assert.equal(
+  JSON.stringify(dashboard.views[0].cards[0].settings),
+  legacySnapshot,
+);
+assert.throws(() => applySettingsSave(dashboard, {}, migrated));
+assert.throws(() => applySettingsSave({ views: [] }, legacy, migrated));
+assert.equal(
+  bindIdentity(
+    {
+      visibleWhen: {
+        entity: "binary_sensor.old",
+        registryId: "id",
+        state: "on",
+      },
+    },
+    [{ id: "id", entity_id: "binary_sensor.new" }],
+  ).visibleWhen.entity,
+  "binary_sensor.new",
+);
 delete migrated.bars.custom;
-assert.equal(resolve(migrated,{bar_id:"custom"}).visible,false);
+assert.equal(resolve(migrated, { bar_id: "custom" }).visible, false);
 
+assert.equal(
+  resolve(
+    { screenDefaults: { mobile: { width: 350 }, desktop: { width: 900 } } },
+    {},
+    390,
+  ).width,
+  350,
+);
+assert.equal(
+  resolve(
+    { screenDefaults: { mobile: { width: 350 } } },
+    { overrides: { width: 450 } },
+    390,
+  ).width,
+  450,
+);
+assert.equal(resolve({ appearance: { radius: 10 } }, {}, 390).radiusTL, 10);
+assert.equal(
+  resolve({ appearance: { borderWidth: 0, borderTop: 1 } }, {}, 390)
+    .borderBottom,
+  0,
+);
+assert.equal(
+  resolve({ appearance: { widthMode: "full" } }, {}, 390).widthMode,
+  "full",
+);
+assert.equal(
+  resolve(
+    { profiles: { old: { buttons: ["overview"] } } },
+    { profile: "old" },
+    390,
+  ).items.length,
+  1,
+);
+assert.equal(
+  bindIdentity(
+    {
+      entity: "light.old",
+      entityRegistryId: "id",
+      hold_action: {
+        action: "perform-action",
+        target: { entity_id: "light.old" },
+      },
+    },
+    [{ id: "id", entity_id: "light.new" }],
+  ).hold_action.target.entity_id,
+  "light.new",
+);
 
-assert.equal(resolve({screenDefaults:{mobile:{width:350},desktop:{width:900}}},{},390).width,350);
-assert.equal(resolve({screenDefaults:{mobile:{width:350}}},{overrides:{width:450}},390).width,450);
-assert.equal(resolve({appearance:{radius:10}},{},390).radiusTL,10);
-assert.equal(resolve({appearance:{borderWidth:0,borderTop:1}},{},390).borderBottom,0);
-assert.equal(resolve({appearance:{widthMode:"full"}},{},390).widthMode,"full");
-assert.equal(resolve({profiles:{old:{buttons:["overview"]}}},{profile:"old"},390).items.length,1);
-assert.equal(bindIdentity({entity:"light.old",entityRegistryId:"id",hold_action:{action:"perform-action",target:{entity_id:"light.old"}}},[{id:"id",entity_id:"light.new"}]).hold_action.target.entity_id,"light.new");
+const callbacks = new Map();
+let serial = 0;
+const clock = {
+  set(fn) {
+    callbacks.set(++serial, fn);
+    return serial;
+  },
+  clear(id) {
+    callbacks.delete(id);
+  },
+};
+const flush = () => {
+  for (const [id, fn] of [...callbacks]) {
+    callbacks.delete(id);
+    fn();
+  }
+};
+const top = new VisibilityController(() => {}, clock),
+  bottom = new VisibilityController(() => {}, clock);
+top.configure({ position: "top", scrollMode: "idle", idleMs: 1500 });
+bottom.configure({ position: "bottom", scrollMode: "idle", idleMs: 1500 });
+top.scroll(20);
+bottom.scroll(20);
+assert.equal(top.hidden, true);
+assert.equal(bottom.hidden, true);
+flush();
+assert.equal(top.hidden, false);
+assert.equal(bottom.hidden, false);
+top.configure({ position: "top", scrollMode: "always" });
+top.scroll(20);
+bottom.scroll(20);
+assert.equal(top.hidden, false);
+assert.equal(bottom.hidden, true);
+bottom.dispose();
+assert.equal(bottom.hidden, false);
+assert.equal(callbacks.size, 0);
+top.configure({ position: "top", scrollMode: "direction", idleMs: 100 });
+top.scroll(30);
+assert.equal(top.hidden, true);
+flush();
+assert.equal(top.hidden, true);
+top.scroll(-5);
+flush();
+assert.equal(top.hidden, false);
+top.scroll(30);
+top.scroll(-5);
+top.scroll(5);
+flush();
+assert.equal(top.hidden, true);
+top.configure({ position: "top", scrollMode: "always" });
+assert.equal(top.hidden, false);
+assert.equal(callbacks.size, 0);
+top.configure({ position: "top", scrollMode: "idle", scrollThreshold: 10 });
+top.scroll(4);
+assert.equal(top.hidden, false);
+top.scroll(6);
+assert.equal(top.hidden, true);
+top.configure({ position: "top", scrollMode: "idle", scrollThreshold: 10 });
+assert.equal(top.hidden, true);
+flush();
+assert.equal(top.hidden, false);
+assert.equal(scrollDelta(40, 60), 20);
+assert.equal(scrollDelta(60, 40), -20);
+assert.equal(scrollDelta(40, 40), 0);
+assert.equal(
+  resolve(
+    {
+      motion: { scrollMode: "direction" },
+      bars: {
+        top: { position: "top", screens: { mobile: { hideOnScroll: false } } },
+      },
+    },
+    {},
+    390,
+  ).scrollMode,
+  "always",
+);
+assert.equal(
+  resolve({ motion: { hideOnScroll: false } }, {}, 390).scrollMode,
+  "always",
+);
+assert.equal(
+  resolve(
+    { motion: { scrollMode: "direction" } },
+    { profile: "desktop_top" },
+    1280,
+  ).scrollMode,
+  "always",
+);
+assert.equal(
+  buttonPlacement({ spaceBefore: 12, offsetX: -8, anchorPercent: 80 }).before,
+  12,
+);
+assert.equal(buttonPlacement({ offsetX: 500, anchorPercent: 150 }).anchor, 100);
+assert.equal(
+  placementCSS({ anchorPercent: 25 }, true).includes("left:25%"),
+  true,
+);
+assert.equal(
+  placementCSS({ anchorPercent: 25 }, false).includes("position:absolute"),
+  false,
+);
+assert.equal(
+  resolve({ appearance: { distribution: "manual" } }, {}, 390).items[1]
+    .anchorPercent,
+  50,
+);
 
-
-const callbacks=new Map();let serial=0;
-const clock={set(fn){callbacks.set(++serial,fn);return serial;},clear(id){callbacks.delete(id);}};
-const flush=()=>{for(const [id,fn] of [...callbacks]){callbacks.delete(id);fn();}};
-const top=new VisibilityController(()=>{},clock),bottom=new VisibilityController(()=>{},clock);
-top.configure({position:"top",scrollMode:"idle",idleMs:1500});bottom.configure({position:"bottom",scrollMode:"idle",idleMs:1500});
-top.scroll(20);bottom.scroll(20);assert.equal(top.hidden,true);assert.equal(bottom.hidden,true);
-flush();assert.equal(top.hidden,false);assert.equal(bottom.hidden,false);
-top.configure({position:"top",scrollMode:"always"});top.scroll(20);bottom.scroll(20);assert.equal(top.hidden,false);assert.equal(bottom.hidden,true);
-bottom.dispose();assert.equal(bottom.hidden,false);assert.equal(callbacks.size,0);
-top.configure({position:"top",scrollMode:"direction",idleMs:100});top.scroll(30);assert.equal(top.hidden,true);flush();assert.equal(top.hidden,true);top.scroll(-5);flush();assert.equal(top.hidden,false);
-top.scroll(30);top.scroll(-5);top.scroll(5);flush();assert.equal(top.hidden,true);
-top.configure({position:"top",scrollMode:"always"});assert.equal(top.hidden,false);assert.equal(callbacks.size,0);
-top.configure({position:"top",scrollMode:"idle",scrollThreshold:10});top.scroll(4);assert.equal(top.hidden,false);top.scroll(6);assert.equal(top.hidden,true);top.configure({position:"top",scrollMode:"idle",scrollThreshold:10});assert.equal(top.hidden,true);flush();assert.equal(top.hidden,false);
-assert.equal(scrollDelta(40,60),20);assert.equal(scrollDelta(60,40),-20);assert.equal(scrollDelta(40,40),0);
-assert.equal(resolve({motion:{scrollMode:"direction"},bars:{top:{position:"top",screens:{mobile:{hideOnScroll:false}}}}},{},390).scrollMode,"always");
-assert.equal(resolve({motion:{hideOnScroll:false}},{},390).scrollMode,"always");
-assert.equal(resolve({motion:{scrollMode:"direction"}},{profile:"desktop_top"},1280).scrollMode,"always");
-assert.equal(buttonPlacement({spaceBefore:12,offsetX:-8,anchorPercent:80}).before,12);
-assert.equal(buttonPlacement({offsetX:500,anchorPercent:150}).anchor,100);
-assert.equal(placementCSS({anchorPercent:25},true).includes("left:25%"),true);
-assert.equal(placementCSS({anchorPercent:25},false).includes("position:absolute"),false);
-assert.equal(resolve({appearance:{distribution:"manual"}},{},390).items[1].anchorPercent,50);
-
-
-const original={bars:{a:{name:"Keep"}},buttons:{b:{name:"Keep"}},appearance:{width:444}};
-const merged=mergePresetSettings(original,{bars:{a:{name:"Replace"},c:{name:"New"}},buttons:{b:{name:"Replace"},d:{name:"New"}}});
-assert.equal(merged.bars.a.name,"Keep");assert.equal(merged.bars.c.name,"New");assert.equal(merged.buttons.b.name,"Keep");assert.equal(merged.buttons.d.name,"New");assert.equal(merged.appearance.width,444);assert.equal(Object.keys(original.bars).length,1);assert.throws(()=>mergePresetSettings(original,[]));assert.equal(previewClearance(95,true),127);assert.equal(previewClearance(95,false),0);
+const original = {
+  bars: { a: { name: "Keep" } },
+  buttons: { b: { name: "Keep" } },
+  appearance: { width: 444 },
+};
+const merged = mergePresetSettings(original, {
+  bars: { a: { name: "Replace" }, c: { name: "New" } },
+  buttons: { b: { name: "Replace" }, d: { name: "New" } },
+});
+assert.equal(merged.bars.a.name, "Keep");
+assert.equal(merged.bars.c.name, "New");
+assert.equal(merged.buttons.b.name, "Keep");
+assert.equal(merged.buttons.d.name, "New");
+assert.equal(merged.appearance.width, 444);
+assert.equal(Object.keys(original.bars).length, 1);
+assert.throws(() => mergePresetSettings(original, []));
+assert.equal(previewClearance(95, true), 127);
+assert.equal(previewClearance(95, false), 0);
 console.log("77 configuration and visibility assertions passed");

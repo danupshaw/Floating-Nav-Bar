@@ -19,3 +19,7 @@ Never hardcode installation-specific entity IDs, device IDs, area IDs, device na
 ## Scroll visibility standard
 
 Floating Nav Bar owns visibility, opacity, transforms, and interaction gating through one shared scroll event engine with independent per-bar state. Never require legacy opacity helpers, Card-mod classes, or dashboard-specific CSS. Preserve settings and test top/bottom parity, independent modes, nested scrolling, navigation cleanup, configuration changes, dialogs, reduced motion and mobile/desktop behavior before verified release. Do not automatically remove legacy components.
+
+## Frontend release checks
+
+Keep dashboard resolution distinct from factory initialization. Never substitute starter actions on a failed read. Preserve the saved ID and configuration scope. Prefer native Home Assistant selectors and permission-aware discovery. Exercise the distributed card with real Bubble Card markup and measure rendered controls. Identify mocked services, selector doubles and untested devices explicitly.
