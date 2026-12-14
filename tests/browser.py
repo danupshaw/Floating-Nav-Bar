@@ -4,7 +4,7 @@ import subprocess
 import yaml
 from playwright.sync_api import sync_playwright
 
-old = subprocess.check_output(["git","show","7a9d06d:floating-nav-bar.js"], text=True)
+old = subprocess.check_output(["git","show",os.environ.get("PREVIOUS_REF", "7a9d06d")+":floating-nav-bar.js"], text=True)
 errors=[]
 fixture = """
 () => {

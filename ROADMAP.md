@@ -1,5 +1,10 @@
 # Roadmap
 
+## 0.2.5 — standard Marketplace channel
+
+- Verify the offered release, update notes and installed version on a previously commit-based installation.
+- Continue device and native picker verification.
+
 ## 0.2.4 — prerelease
 
 - Test native selectors and on-device rendering in Home Assistant and iOS.

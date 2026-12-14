@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5 — Marketplace versioning
+
+v0.2.5 — Install this update to switch from a commit identifier to a numbered Marketplace release. Reload the frontend after installation. Existing bars, buttons and settings are preserved.
+
+The standard release channel now includes the card previously distributed as the v0.2.4 prerelease. Only the version identifiers changed in the JavaScript.
+
 ## 0.2.4 — prerelease
 
 v0.2.4 — Save and copy the selected bar, reset imported styling to shared defaults, and adjust alignment, sizing, borders and button placement. Preview light and dark button states, browse navigation destinations and test scrolling in Motion Laboratory. Existing settings are retained.

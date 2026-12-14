@@ -8,6 +8,10 @@ Apply this checklist to every update distributed to users, including hotfixes. R
 4. For Marketplace projects, refresh repository information in a test Home Assistant instance. Check that the available update displays the actual release number, install through Marketplace, and verify the installed number against the integration and dashboard wherever present. Record the displayed values and the upgrade outcome. A commit hash, stale number or missing update keeps Marketplace verification open.
 5. Report any pending live checks explicitly. Mark the update verified only after the applicable checks pass. For projects distributed outside Marketplace, record the distribution channel and verify its installed version.
 
+## Marketplace release channel
+
+For ordinary Marketplace updates, publish a numbered, non-draft GitHub Release on the standard channel with the tested JavaScript attached. Keep test-only builds on the prerelease channel. A prerelease alone cannot fulfill a standard-channel update request. Verify the eligible release list and the update entity separately from the GitHub release list.
+
 ## Marketplace update notes
 
 For every Marketplace release, including hotfixes, put a short, user-facing summary in the GitHub Release body and the same text near the top of the README in the tagged commit. Include the release number and concrete changes. Lead with any required user action or breaking change. Before installing on the upgrade test instance, open **Settings → Updates**, select the pending project update, and verify that its dialog displays the expected version and summary. Record the result with the other release checks. If the dialog cannot be inspected, record that verification as pending.

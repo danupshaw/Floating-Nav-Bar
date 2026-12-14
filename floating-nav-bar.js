@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.2.4 — Navigation Management Center */
-const VERSION = "0.2.4";
+/* Floating Nav Bar 0.2.5 — Navigation Management Center */
+const VERSION = "0.2.5";
 const DEFAULTS = {
   appearance: {
     width: 510,

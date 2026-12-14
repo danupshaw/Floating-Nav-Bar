@@ -1,17 +1,17 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.2.4 prerelease**
+**Navigation Management Center · v0.2.5**
 
-v0.2.4 — Save and copy the selected bar, reset imported styling to shared defaults, and adjust alignment, sizing, borders and button placement. Preview light and dark button states, browse navigation destinations and test scrolling in Motion Laboratory. Existing settings are retained.
+v0.2.5 — Install this update to switch from a commit identifier to a numbered Marketplace release. Reload the frontend after installation. Existing bars, buttons and settings are preserved.
 
 [Release notes](RELEASE_NOTES.md) · [Validation](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
-A Home Assistant dashboard card powered by Bubble Card. Store shared navigation in one dashboard and reuse it across views and screen sizes. This build is for testing. Live Marketplace and Companion App checks remain open.
+A Home Assistant dashboard card powered by Bubble Card. Store shared navigation in one dashboard and reuse it across views and screen sizes.
 
 ## Installation
 
 1. Install Bubble Card through Home Assistant Marketplace.
-2. Open Settings → Marketplace → Add from link and enter https://github.com/danupshaw/Floating-Nav-Bar. Choose Dashboard if prompted. Install the available build. If a numbered release has not been published, Marketplace may identify the build by commit hash.
+2. Open Settings → Marketplace → Add from link and enter https://github.com/danupshaw/Floating-Nav-Bar. Choose Dashboard if prompted. Install the available build. Choose the numbered release when upgrading an older commit-based installation.
 3. Open an existing dashboard containing a Floating Nav Settings card, or create a storage-mode dashboard with path `floating-nav-settings`. Add one manual card:
 ```yaml
 type: custom:floating-nav-settings
@@ -71,7 +71,7 @@ If the card cannot resolve a bar, read its diagnostic, check the saved source pa
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.4 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.5 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## License and credits
 
