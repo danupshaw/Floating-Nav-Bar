@@ -7,7 +7,7 @@
 - Preserve existing installation and release mechanisms. Manual testing may still be required; unfinished work may remain untested without generating recurring emails.
 - Do not add automatic validation workflows merely to implement this policy; this repository currently has no workflow directory on its default branch.
 
-## Reproduce the 0.2.6 checks
+## Reproduce the 0.2.7 checks
 
 Run from the repository root with the previous commit available in Git history. The distributable is floating-nav-bar.js in the root, as named by hacs.json. Storage schema 2 is independent of the release number.
 
@@ -18,7 +18,7 @@ node tests/resolver.test.mjs
 BUBBLE_JS=/path/to/Bubble-Card/dist/bubble-card.js CHROMIUM=/path/to/chromium python tests/browser.py
 ```
 
-The Chromium run used Bubble Card v3.4.3, synthetic storage and registry data, stubbed Lovelace WebSocket requests, and a selector event double. The test loads 7a9d06d or the specified PREVIOUS_REF, persists populated settings, then loads the new resource at the same origin. It checks copied YAML, simultaneous bars, rename, binding and conditional display, failure diagnostics, real Bubble Card DOM dimensions, mixed borders, blur, placement, viewport changes, pinned clearance, action and disclosure continuity, motion, nested scroll, reduced motion, cleanup, merge, replacement and failed readback. Tested CSS viewport sizes were 390×844, 844×390, 820×1180 and 1280×720.
+The Chromium run used Bubble Card v3.4.3, synthetic storage and registry data, stubbed Lovelace WebSocket requests, and a selector event double. The test loads 494bb07 (v0.2.6) or the specified PREVIOUS_REF, persists populated settings, then loads the new resource at the same origin. It checks copied YAML, simultaneous bars, rename, binding and conditional display, failure diagnostics, real Bubble Card DOM dimensions, mixed borders, blur, placement, viewport changes, pinned clearance, action and disclosure continuity, motion, nested scroll, reduced motion, cleanup, merge, replacement and failed readback. Tested CSS viewport sizes included 320×660, 390×844, 844×390, 820×1180 and 1280×720.
 
 The previous bottom group could have zero height with absolute children. Constrain the bottom container, alignment lane and group as a unit. Keep generated CSS numeric or validated. Recreate changed Bubble Card configurations to prevent stale actions. Preserve the child on unchanged signatures. Verify against the real dependency when updating it.
 
@@ -29,3 +29,11 @@ Pending checks include the live HA picker menus, permissions and saves, physical
 Run tests/browser.py with PREVIOUS_REF set to 59f724c for the v0.2.5 upgrade and 0801482 for the older commit build. The additional checks cover a simulated Sections width constraint, cleanup in a mixed view, shared button IDs and copies, bar exceptions, delete confirmation, direct global edits, screen inheritance, named swatches, the three gesture menus with 83 entries, keyboard selection, and container widths down to 320 pixels.
 
 The dedicated view adjustment temporarily sets --ha-view-sections-column-max-width on the enclosing hui-sections-view only after checking the saved layout. Other layouts retain their width. Recheck this frontend hook when Home Assistant changes its Sections implementation. Color selectors use the native ui_color and color_rgb schemas. Resolve named colors from theme variables and store normalized hex. The browser harness substitutes selector events and the outer layout. It cannot verify native menus, an actual Marketplace installation, or the Companion App.
+
+## 0.2.7 migration and validation
+
+Keep schema 2. The ordered buttons array remains readable. A parallel placements list links each occurrence to its persistent ID. Screen layouts reuse matching occurrences. Exceptions are keyed by placement ID. Clone nested legacy actions independently. Materialize missing IDs in the draft and persist them only through save. The runtime uses temporary deterministic IDs for unsaved legacy input. The original dashboard object remains the conflict baseline.
+
+The release passed syntax checks, 91 resolver, migration and visibility assertions, and Chromium interaction checks with Bubble Card 3.4.3. The populated upgrades from 494bb07 and 0801482 retained the stored baseline across reload, saved references, order, conditional bindings, placement offsets and existing styling. Verified independent repeated gestures and resets, duplication, cancellation, category promotion, equal-valued exceptions, viewport validation, theme geometry and sticky transport clearance. Measured fixed card boxes, including automatic, manual, none, inline, disabled, repeated and scroll-hidden cases.
+
+The browser tests use simulated HA data and storage, registered selector and dialog doubles, and browser fallbacks. They exercise the real JavaScript and Bubble Card DOM. They do not establish physical device behavior, live HA dialog appearance, actual dashboard placement or a Marketplace install. Verify those separately. No backend history or database migration applies.

@@ -1,5 +1,9 @@
 # Roadmap
 
+## 0.2.7 — Responsive editing
+
+Check the native dialog and selector menus, automatic reservation in multi-column dashboards and safe areas in the Companion App. Verify the Marketplace update summary, installed version and existing bars on a live client.
+
 ## 0.2.6 — Management center
 
 - Verify the wider layout in a live dedicated Sections dashboard and the compact controls in the iOS Companion App.

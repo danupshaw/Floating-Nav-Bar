@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.2.6 — Navigation Management Center */
-const VERSION = "0.2.6";
+/* Floating Nav Bar 0.2.7 — Navigation Management Center */
+const VERSION = "0.2.7";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -81,7 +81,7 @@ const DEFAULTS = {
   },
 };
 
-function migrateSettings(input = {}) {
+function migrateSettings(input = {}, editing = true) {
   const out = JSON.parse(JSON.stringify(input || {}));
   out.schemaVersion = 2;
   if (!out.bars) {
@@ -112,7 +112,107 @@ function migrateSettings(input = {}) {
   out.motion ??= {};
   out.screenDefaults ??= {};
   out.breakpoints ??= { mobileMax: 767, tabletMax: 1023 };
+
+  const legacyConfig = !out.configure;
+  for (const key of ["opacity", "hiddenOpacity"]) {
+    if (out.appearance[key] != null) {
+      out.motion[key] ??= out.appearance[key];
+      delete out.appearance[key];
+    }
+  }
+  const normalizeLayer = (layer) => {
+    if (layer.hideOnScroll != null && !layer.scrollMode)
+      layer.scrollMode = layer.hideOnScroll ? "idle" : "always";
+    if (legacyConfig && layer.reserve != null && !layer.reserveMode)
+      layer.reserveMode = "manual";
+  };
+  for (const layer of [
+    out.motion,
+    out.appearance,
+    ...Object.values(out.screenDefaults),
+  ])
+    normalizeLayer(layer);
+  out.configure ??= {
+    buttons: DEFAULTS.profiles.bottom.buttons.filter((k) => catalog(out)[k]),
+  };
+  for (const bar of [out.configure, ...Object.values(out.bars)]) {
+    for (const [screen, layer] of [
+      ["base", bar],
+      ...Object.entries(bar.screens || {}),
+    ]) {
+      normalizeLayer(layer);
+      if (
+        legacyConfig &&
+        layer === bar &&
+        bar !== out.configure &&
+        !bar.position &&
+        !out.appearance.position &&
+        !Object.values(out.screenDefaults).some((x) => x.position)
+      )
+        bar.position = "inline";
+      // A matching occurrence in a legacy screen keeps its base placement identity.
+      const counts = new Map();
+      if (Array.isArray(layer.buttons)) {
+        layer.placements = layer.buttons.map((key, i) => {
+          const occurrence = counts.get(key) || 0;
+          counts.set(key, occurrence + 1);
+          const base =
+            layer === bar
+              ? null
+              : bar.placements?.filter((p) => p.key === key)[occurrence];
+          const prev = layer.placements?.[i];
+          return prev?.id && prev.key === key
+            ? prev
+            : { id: base?.id || (editing ? newId() : screen + "-" + i), key };
+        });
+      }
+      if (layer.buttonOverrides) {
+        for (const place of layer.placements || bar.placements || []) {
+          const legacy =
+            Object.hasOwn(layer.buttonOverrides, place.key) &&
+            layer.buttonOverrides[place.key];
+          if (legacy) {
+            const map = (layer.exceptions ??= {});
+            map[place.id] = {
+              ...JSON.parse(JSON.stringify(legacy)),
+              ...map[place.id],
+            };
+          }
+        }
+        for (const key of Object.keys(layer.buttonOverrides))
+          if (
+            (layer.placements || bar.placements || []).some(
+              (p) => p.key === key,
+            )
+          )
+            delete layer.buttonOverrides[key];
+      }
+    }
+  }
   return out;
+}
+function copyBar(bar) {
+  const copy = JSON.parse(JSON.stringify(bar)),
+    ids = new Map();
+  const fresh = (id) => {
+    if (!ids.has(id)) ids.set(id, newId());
+    return ids.get(id);
+  };
+  for (const layer of [copy, ...Object.values(copy.screens || {})]) {
+    for (const p of layer.placements || []) p.id = fresh(p.id);
+    if (layer.exceptions)
+      layer.exceptions = Object.fromEntries(
+        Object.entries(layer.exceptions).map(([id, v]) => [fresh(id), v]),
+      );
+  }
+  return copy;
+}
+function screenWidth(bp, screen) {
+  return screen === "mobile"
+    ? 240
+    : screen === "tablet"
+      ? Number(bp.mobileMax) + 1
+      : Number(bp.tabletMax) + 1;
 }
 function screenClass(settings, width) {
   const mobile = Math.max(
@@ -135,7 +235,7 @@ function catalog(settings) {
 }
 function chooseBar(settings, config, width) {
   const id = config.bar_id ?? config.profile ?? "top";
-  const migrated = migrateSettings(settings);
+  const migrated = settings;
   const bar = Object.hasOwn(migrated.bars, id) ? migrated.bars[id] : null;
   if (!bar)
     return {
@@ -155,6 +255,9 @@ function chooseBar(settings, config, width) {
     delete effective.scrollMode;
   return {
     ...effective,
+
+    baseExceptions: bar.exceptions,
+    screenExceptions: scoped.exceptions,
     buttonOverrides: Object.fromEntries(
       [
         ...new Set([
@@ -198,7 +301,7 @@ function mergePresetSettings(current, incoming) {
   if (!incoming || typeof incoming !== "object" || Array.isArray(incoming))
     throw Error("Settings object required");
   const result = JSON.parse(JSON.stringify(current)),
-    source = incoming.bars ? incoming : migrateSettings(incoming);
+    source = migrateSettings(incoming);
   for (const group of ["buttons", "bars"]) {
     result[group] ??= {};
     for (const [key, value] of Object.entries(source[group] || {}))
@@ -387,15 +490,19 @@ function cardYaml(id, path) {
   ].join("\n");
 }
 function resolve(settings = {}, config = {}, width = 1024) {
+  settings = migrateSettings(settings, false);
   const p = chooseBar(settings, config, width);
   const layers = [
+    { position: "bottom", visible: true, reserveMode: "auto", offset: 0 },
     DEFAULTS.appearance,
     DEFAULTS.motion,
     settings.appearance,
     settings.motion,
     settings.screenDefaults?.[p.screen],
     p,
-    config.overrides,
+    config.overrides?.reserve != null
+      ? { reserveMode: "manual", ...config.overrides }
+      : config.overrides,
   ];
   const x = blend(...layers);
   x.scrollMode = scrollMode(x);
@@ -458,12 +565,23 @@ function resolve(settings = {}, config = {}, width = 1024) {
   x.darkBorderColor = color(x.darkBorderColor, x.borderColor);
   n("darkBackgroundOpacity", 0, 1, x.backgroundOpacity);
   const buttons = catalog(settings);
-  for (const overrides of [p.buttonOverrides, config.button_overrides])
-    for (const [k, v] of Object.entries(overrides || {}))
-      if (buttons[k]) buttons[k] = { ...buttons[k], ...v };
-  x.items = (Array.isArray(x.buttons) ? x.buttons : [])
-    .filter((k) => typeof k === "string" && buttons[k])
-    .map((k) => ({ ...buttons[k], key: k }));
+
+  x.items = (Array.isArray(x.buttons) ? x.buttons : []).flatMap((key, i) => {
+    if (typeof key !== "string" || !buttons[key]) return [];
+    const pid = x.placements?.[i]?.key === key ? x.placements[i].id : null;
+    return [
+      {
+        ...buttonDefaults(x),
+        ...buttons[key],
+        ...p.buttonOverrides?.[key],
+        ...p.baseExceptions?.[pid],
+        ...p.screenExceptions?.[pid],
+        ...config.button_overrides?.[key],
+        key,
+        placementId: pid,
+      },
+    ];
+  });
   if (x.distribution === "manual")
     x.items = x.items.map((b, i, a) => ({
       ...b,
@@ -477,6 +595,7 @@ function resolve(settings = {}, config = {}, width = 1024) {
 function safeButton(b, states, opts, i) {
   const {
     key,
+    placementId,
     activeColor,
     inactiveColor,
     activeState,
@@ -522,6 +641,30 @@ function safeButton(b, states, opts, i) {
   return out;
 }
 
+function buttonDefaults(o) {
+  const values = {
+    show_name: o.showLabels,
+    show_background: o.buttonBackground,
+  };
+  for (const k of [
+    "iconSize",
+    "buttonHeight",
+    "buttonPadding",
+    "buttonRadius",
+    "outlineWidth",
+    "iconColor",
+    "inactiveColor",
+    "activeColor",
+    "unavailableColor",
+    "buttonColor",
+    "buttonOpacity",
+    "outlineColor",
+  ]) {
+    for (const key of [k, "dark" + k[0].toUpperCase() + k.slice(1)])
+      if (o[key] != null) values[key] = o[key];
+  }
+  return values;
+}
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const hexRGBA = (hex, a) =>
   "rgba(" +
@@ -769,6 +912,37 @@ function scrolled(e) {
     w.onScroll(delta);
   }
 }
+
+function reserveSpace() {
+  const groups = new Map(),
+    heights = new Map();
+  for (const card of watchers) {
+    const o = card.opts;
+    if (
+      !card.isConnected ||
+      !o ||
+      card.editing ||
+      o.position === "inline" ||
+      o.visible === false ||
+      o.missing ||
+      o.reserveMode === "none" ||
+      !card.getClientRects().length
+    )
+      continue;
+    const dashboard = dashboardRoot(card) || document;
+    if (!groups.has(dashboard)) groups.set(dashboard, {});
+    const edges = groups.get(dashboard);
+    const size =
+      o.reserveMode === "manual"
+        ? o.reserve
+        : card.bar.offsetHeight +
+          (parseFloat(getComputedStyle(card.bar)[o.position]) || 0);
+    const owner = (edges[o.position] ??= card);
+    heights.set(owner, Math.max(heights.get(owner) || 0, Math.ceil(size)));
+  }
+  for (const card of watchers)
+    card.style.minHeight = (heights.get(card) || 0) + "px";
+}
 function register(w) {
   if (watchers.has(w)) return;
   watchers.add(w);
@@ -780,6 +954,8 @@ function register(w) {
 }
 function unregister(w) {
   watchers.delete(w);
+
+  reserveSpace();
   for (const root of w._roots || []) releaseRoot(root);
   w._roots = null;
   if (!watchers.size && discoveryTimer !== null) {
@@ -972,11 +1148,15 @@ class FloatingNavBar extends HTMLElement {
   connectedCallback() {
     this.bind();
     register(this);
+
+    this._measurement = new ResizeObserver(reserveSpace);
+    this._measurement.observe(this.bar);
     this._resize = () => this.update();
     window.addEventListener("resize", this._resize, { passive: true });
     this.update();
   }
   disconnectedCallback() {
+    this._measurement?.disconnect();
     window.removeEventListener("resize", this._resize);
     unregister(this);
     this.unsubscribe?.();
@@ -1026,7 +1206,8 @@ class FloatingNavBar extends HTMLElement {
     const b = this.bar;
     b.className = "bar " + (fixed ? "fixed" : "inline");
     styleBar(b, o, isDark(this._hass), fixed, hidden);
-    this.style.minHeight = fixed ? o.reserve + "px" : "0";
+
+    reserveSpace();
   }
   async update() {
     if (!this.config || !this._hass || !this.isConnected) return;
@@ -1035,7 +1216,7 @@ class FloatingNavBar extends HTMLElement {
       this._error ||
       (!this._settings
         ? "Loading saved settings…"
-        : !Object.hasOwn(migrateSettings(this._settings).bars, id) ||
+        : !Object.hasOwn(migrateSettings(this._settings, false).bars, id) ||
             !String(id)
           ? "Bar not found. Save the bar and copy its YAML again."
           : "");
@@ -1043,6 +1224,8 @@ class FloatingNavBar extends HTMLElement {
       this._run = (this._run || 0) + 1;
       this._serial = (this._serial || 0) + 1;
       this.opts = null;
+
+      reserveSpace();
       this.visibilityController.reset();
       this.child = null;
       this._signature = "";
@@ -1213,36 +1396,178 @@ const buttonFields = [
     ]),
   ),
 ];
-const visualKeys = new Set([
-  ...FIELD_GROUPS.appearance.map(([k]) => k),
-  ...edges,
-  ...corners,
-  "widthMode",
-  "height",
-  "edgeMargin",
+
+const screens = ["mobile", "tablet", "desktop"];
+const functional = [
   "distribution",
-  "buttonPadding",
-  "darkBorderColor",
-  "darkBackgroundOpacity",
-  "borderWidth",
-  "blur",
-]);
-function restoreAppearance(scope, all = false) {
-  for (const k of visualKeys) delete scope[k];
-  for (const local of Object.values(scope.buttonOverrides || {}))
-    for (const [k] of [...buttonFields, ["show_name"]]) delete local[k];
-  if (all)
-    for (const screen of Object.values(scope.screens || {}))
-      restoreAppearance(screen);
+  "buttons",
+  "placements",
+  "exceptions",
+  "buttonOverrides",
+];
+const motionKeys = [
+  "opacity",
+  "hiddenOpacity",
+  "scrollThreshold",
+  "hideOnScroll",
+  ...FIELD_GROUPS.motion.map(([k]) => k),
+];
+const darkKey = (k) => "dark" + k[0].toUpperCase() + k.slice(1);
+const themeKeys = [
+  "background",
+  "backgroundOpacity",
+  "borderColor",
+  "iconColor",
+  "inactiveColor",
+  "activeColor",
+  "unavailableColor",
+  "buttonColor",
+  "buttonOpacity",
+  "outlineColor",
+];
+const visualKeys = [
+  ...new Set(
+    [
+      ...FIELD_GROUPS.appearance.map(([k]) => k),
+      ...edges,
+      ...corners,
+      "widthMode",
+      "height",
+      "edgeMargin",
+      "buttonPadding",
+      "darkBorderColor",
+      "darkBackgroundOpacity",
+      "borderWidth",
+      "blur",
+      "visible",
+      "position",
+      "offset",
+      "reserve",
+      "reserveMode",
+      ...buttonFields.map(([k]) => k),
+    ].filter((k) => !motionKeys.includes(k) && k !== "show_background"),
+  ),
+];
+function replaceKeys(target, source, keys) {
+  for (const k of keys) {
+    if (Object.hasOwn(source, k)) target[k] = clone(source[k]);
+    else delete target[k];
+  }
+}
+function scopeValues(d, b, screen) {
+  return blend(
+    {
+      position: "bottom",
+      offset: 0,
+      visible: true,
+      reserveMode: "auto",
+      reserve: 52,
+      widthMode: "fixed",
+      height: 0,
+      edgeMargin: 6,
+      buttonPadding: 0,
+      borderWidth: 1,
+      blur: 0,
+      scrollThreshold: 0,
+      slideDirection: "auto",
+      distribution: "space-evenly",
+    },
+    DEFAULTS.appearance,
+    DEFAULTS.motion,
+    d.appearance,
+    d.motion,
+    d.screenDefaults?.[screen],
+    b,
+    b?.screens?.[screen],
+  );
+}
+function configureCopy(d, b) {
+  const result = { screens: {} };
+  replaceKeys(result, b, functional);
+  result.distribution ??= scopeValues(d, b).distribution;
+  for (const screen of screens) {
+    const dest = (result.screens[screen] = {});
+    replaceKeys(dest, b.screens?.[screen] || {}, functional);
+    const value = scopeValues(d, b, screen).distribution;
+    if (value !== result.distribution) dest.distribution = value;
+  }
+  return copyBar(result);
+}
+function promote(d, b, category, screen) {
+  if (category === "configure") {
+    d.configure = configureCopy(d, b);
+    return;
+  }
+  const keys = category === "motion" ? motionKeys : visualKeys;
+  const values = [undefined, ...screens].map((s) => {
+    const values = scopeValues(d, b, s);
+    // Keep uniform borders and radii editable after promotion.
+    const raw = Object.assign(
+      {},
+      d.appearance,
+      d.screenDefaults[s],
+      b,
+      b.screens?.[s],
+    );
+    for (const key of [...edges, ...corners])
+      if (!Object.hasOwn(raw, key)) delete values[key];
+    return values;
+  });
+  if (!screen) replaceKeys(d[category], values[0], keys);
+  screens.forEach((s, i) => {
+    if (screen && s !== screen) return;
+    const next = (d.screenDefaults[s] ??= {});
+    const source = values[i + 1];
+    const previousKeys = new Set(Object.keys(next));
+    // Preserve responsive distinctions without freezing identical inherited values.
+    replaceKeys(next, source, keys);
+    if (!screen)
+      for (const k of keys)
+        if (
+          !previousKeys.has(k) &&
+          next[k] === values[0][k] &&
+          !Object.hasOwn(b.screens?.[s] || {}, k)
+        )
+          delete next[k];
+  });
 }
 const help = [
   [
-    /Vertical offset/,
-    "Distance in pixels from the top or bottom edge of a floating bar. Increase the top offset to clear the dashboard header.",
+    /Source screen/,
+    "Copy the selected category’s exceptions to the current screen. The copy can then be edited independently.",
   ],
   [
-    /Reserved/,
-    "Leaves layout space in the dashboard so a floating bar does not cover the first or last card. Start with the bar height in pixels.",
+    /Preview position/,
+    "Simulation only. Try the opposite edge without changing Appearance. Inline bars stay visible.",
+  ],
+  [
+    /Button backgrounds/,
+    "Show the fill behind each icon. A button or placement can override it. Set color and opacity under each theme.",
+  ],
+
+  [
+    /Reserve dashboard space|Manual reservation/,
+    "Automatic measures the floating bar and its edge offset. Manual keeps a fixed number of pixels. None allows overlap. Inline and disabled bars need no extra room. Scrolling keeps the space stable.",
+  ],
+  [
+    /Select a bar/,
+    "Global Defaults sets the starting layout for new bars. Appearance and motion stay linked until edited. Select a saved bar to edit its exceptions.",
+  ],
+  [
+    /Settings for screen/,
+    "All screens sets the base. Individual screens inherit until edited. Application Settings defines the viewport widths in CSS pixels.",
+  ],
+  [
+    /Horizontal alignment/,
+    "Align a fixed or content-width bar within the available area. Full width uses the entire row.",
+  ],
+  [
+    /Search buttons|Add shared/,
+    "Each placement links to a Button Library definition. Repeated placements can have independent actions, visibility and styling.",
+  ],
+  [
+    /Vertical offset/,
+    "Distance in pixels from the top or bottom edge of a floating bar. Increase the top offset to clear the dashboard header.",
   ],
   [
     /^Visible$/,
@@ -1342,7 +1667,7 @@ const help = [
   ],
   [
     /button|order/i,
-    "Select a shared shortcut or enter its catalog ID in display order. Changes to shared shortcuts affect every bar using them.",
+    "Choose a shared shortcut from the Button Library. Changes to shared shortcuts affect every bar using them.",
   ],
   [
     /screen/i,
@@ -1571,6 +1896,13 @@ function showPalette(anchor, apply) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "palette-row";
+    b.setAttribute(
+      "aria-selected",
+      String(
+        value.toLowerCase() ===
+          anchor.parentNode.querySelector("input")?.value.toLowerCase(),
+      ),
+    );
     const swatch = document.createElement("i");
     swatch.style.background = value;
     b.append(swatch, name.replaceAll("-", " "));
@@ -1691,6 +2023,7 @@ class FloatingNavSettings extends HTMLElement {
     if (!this._dirty) {
       this.baseline = clone(c.settings || {});
       this.draft = migrateSettings(this.baseline);
+      this._conditionCache?.clear();
       this.render();
     }
   }
@@ -1819,6 +2152,9 @@ class FloatingNavSettings extends HTMLElement {
     if (this.editorMode) this.emitDraft?.();
   }
   status() {
+    if (this.promotionButton)
+      this.promotionButton.disabled =
+        !!this._binding || !!this._saving || !this._hass;
     if (this.copyButton) {
       this.copyButton.textContent = this._dirty
         ? "Save & Copy YAML"
@@ -1873,13 +2209,13 @@ class FloatingNavSettings extends HTMLElement {
     }
   }
   async reload() {
-    if (this._dirty && !window.confirm("Discard unsaved changes?")) return;
     try {
       const d = await this._hass.callWS(dashboardRequest(this.path));
       const cards = findSettingsCards(d);
       if (cards.length !== 1) throw Error("Expected exactly one settings card");
       this.baseline = clone(cards[0].settings || {});
       this.draft = migrateSettings(this.baseline);
+      this._conditionCache?.clear();
       this.config.settings = clone(this.baseline);
       this._dirty = false;
       this._status = "Reloaded saved settings";
@@ -1894,6 +2230,7 @@ class FloatingNavSettings extends HTMLElement {
     this.stopLab();
     this.preview = null;
     this.copyButton = null;
+    this.promotionButton = null;
     const scrolls = [];
     for (let n = this.parentNode; n; n = n.parentNode || n.host)
       if (n.scrollTop) scrolls.push([n, n.scrollTop]);
@@ -1915,14 +2252,16 @@ class FloatingNavSettings extends HTMLElement {
       !Object.hasOwn(catalog(this.draft), this._button)
     )
       this._button = Object.keys(catalog(this.draft))[0];
-    const scope =
-      this._tab +
-      ":" +
-      (this._tab === "bars"
-        ? this._selected || ""
-        : this._tab === "buttons"
-          ? this._button || ""
-          : this._globalScope || "");
+
+    const scope = JSON.stringify([
+      this._tab,
+      this._tab === "buttons"
+        ? this._button
+        : this._global
+          ? "global"
+          : this._selected,
+      this._screen,
+    ]);
     this._sectionStates ??= new Map();
     if (this._renderedScope !== undefined) {
       const old = new Map();
@@ -2032,6 +2371,16 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 @container(max-width:530px){.block{padding-inline:9px}.segments{gap:2px}.segments button{padding-inline:7px}.segments.main button,.segments.sub button{flex:1;white-space:normal;align-self:stretch}.transport{display:grid;grid-template-columns:repeat(4,1fr)}.transport button:nth-child(4){margin:0}.row{gap:6px}.bar-tools{gap:5px}.preview-dock>.bar-tools{flex-wrap:wrap}.colors{gap:4px}}
 @media(pointer:coarse){:host{--touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
 @media(prefers-reduced-motion:reduce){.preview{transition:none!important;transform:var(--base-transform)!important}}
+
+.restore{margin-left:auto;flex:none;border:none;background:none;color:var(--accent);padding:4px;min-width:34px;--mdc-icon-size:20px}
+.restore:disabled{color:var(--quiet);opacity:.37}
+.heading:has(.restore){flex:1}
+.colors{grid-template-columns:minmax(0,1fr) auto}.colors .segments{grid-column:1/-1;grid-row:2;gap:0}.colors .segments button{flex:1;white-space:normal;padding-inline:3px}
+.colors.named ha-selector{grid-row:1}
+:is(ha-dialog,dialog) p{white-space:pre-line}:is(ha-dialog,dialog) input{width:100%}:is(ha-dialog,dialog) .row{justify-content:flex-end}
+.preview-dock:has(.transport){max-height:55dvh}.preview-dock .transport{justify-content:center;margin:0 auto}
+@media(max-height:490px){.preview-dock:has(.transport){display:grid;grid-template-columns:1fr 1fr;align-items:center}.preview-dock .bar-tools{grid-column:1/-1}.preview-dock .transport{display:grid;grid-template-columns:repeat(4,1fr);gap:2px}}
+@container(max-width:530px){.preview-dock .transport{display:flex;flex-wrap:wrap;gap:2px}.transport button{flex:1;min-width:34px;padding:3px}.segments.main button{padding-inline:3px}}
 `,
     );
     const card = el("ha-card", root),
@@ -2046,7 +2395,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       b.onclick = fn;
       return b;
     };
-    const inBars = ["bars", "lab", "global"].includes(this._tab);
+    const inBars = ["bars", "lab", "appearance"].includes(this._tab);
     const switchTab = (id) => {
       this._tab = id;
       this.render();
@@ -2061,16 +2410,16 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       b.setAttribute("aria-pressed", String(active));
     };
     if (inBars) this._barPage = this._tab;
-    nav(tabs, this._barPage || "bars", "Navigation Bars", inBars);
+    nav(tabs, this._barPage || "bars", "Nav Bars", inBars);
     nav(tabs, "buttons", "Button Library", this._tab === "buttons");
     nav(tabs, "advanced", "Backup & Restore", this._tab === "advanced");
     if (inBars) {
       const sub = el("nav", card, undefined, "segments sub");
-      sub.setAttribute("aria-label", "Navigation Bars");
+      sub.setAttribute("aria-label", "Nav Bars");
       for (const [key, label] of [
         ["bars", "Configure"],
-        ["global", "Global Defaults"],
-        ["lab", "Motion Laboratory"],
+        ["appearance", "Appearance"],
+        ["lab", "Motion Lab"],
       ])
         nav(sub, key, label, this._tab === key);
     }
@@ -2093,6 +2442,79 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     }
     const body = el("div", card);
     const row = (p) => el("div", p, undefined, "row");
+
+    const ask = (
+      title,
+      message,
+      run,
+      { name, danger = false, confirm = title } = {},
+    ) => {
+      const nativeDialog = !!customElements.get("ha-dialog");
+      const dialog = el(nativeDialog ? "ha-dialog" : "dialog", root);
+      const close = () => {
+        if (nativeDialog) dialog.open = false;
+        else dialog.close();
+      };
+
+      dialog.setAttribute("aria-label", title);
+      if (nativeDialog)
+        Object.assign(dialog, {
+          type: "alert",
+          width: "small",
+          headerTitle: title,
+        });
+      else el("h3", dialog, title);
+      el("p", dialog, message);
+      let input;
+      if (name !== undefined) {
+        input = el("input", dialog);
+        input.value = name;
+        input.required = true;
+        input.autofocus = true;
+        input.setAttribute("aria-label", "Name");
+      }
+      const actions = row(dialog);
+      if (nativeDialog) actions.slot = "footer";
+      button(actions, "Cancel", close);
+      const yes = button(
+        actions,
+        confirm,
+        () => {
+          if (input && !input.value.trim()) {
+            input.value = "";
+            input.reportValidity();
+            return;
+          }
+          yes.disabled = true;
+          close();
+          run(input?.value.trim());
+        },
+        danger ? "danger" : "primary",
+      );
+      yes.dataset.confirm = "true";
+      dialog.addEventListener(
+        nativeDialog ? "closed" : "close",
+        () => dialog.remove(),
+        { once: true },
+      );
+      if (nativeDialog) dialog.open = true;
+      else {
+        dialog.showModal();
+        input?.select();
+      }
+    };
+    const changed = () => {
+      this.dirty();
+      this.render();
+    };
+    const dft = this.draft;
+    const gear = button(head, "Application Settings", () =>
+      switchTab(
+        this._tab === "settings" ? this._barPage || "bars" : "settings",
+      ),
+    );
+    gear.style.marginLeft = "auto";
+    iconButton(gear, "mdi:cog-outline");
     const block = (p, title) => {
       const d = el("details", p, undefined, "block");
       const parent = p.closest?.("details[data-section-key]");
@@ -2182,7 +2604,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               .match(/../g)
               .map((x) => parseInt(x, 16))
           : v;
-      let picker, precise, swatch, palette;
+      let picker, precise, swatch, palette, fallbackButton;
       if (choices) {
         for (const [v, t] of choices.map((x) =>
           Array.isArray(x) ? x : [x, x],
@@ -2257,10 +2679,23 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             if (picker) picker.value = convert(hex);
             if (swatch) swatch.value = hex;
             if (palette) palette.value = name;
+            if (fallbackButton)
+              fallbackButton.style.borderLeft = "18px solid " + hex;
             change(hex);
           };
-          const toggle = button(colors, "Named", () => {
-            const active = colors.classList.toggle("named");
+
+          const toggle = el("div", colors, undefined, "segments");
+          const named = button(toggle, "Named colors", () => mode(true));
+          const spectrum = button(toggle, "Color spectrum", () => mode(false));
+          const mode = (active) => {
+            colors.classList.toggle("named", active);
+            this._named = active;
+            for (const b of [named, spectrum]) {
+              const selected = (b === named) === active;
+              b.classList.toggle("active", selected);
+              b.setAttribute("aria-pressed", String(selected));
+            }
+            if (!active && !palette) return;
             if (!palette) {
               palette = native(
                 colors,
@@ -2270,7 +2705,11 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
                 title + " named colors",
               );
               if (!palette || !customElements.get("ha-selector-ui_color")) {
-                const fallback = el("button", colors, "Colors");
+                const fallback = (fallbackButton = el(
+                  "button",
+                  colors,
+                  "Choose color",
+                ));
                 fallback.type = "button";
                 fallback.onclick = () => showPalette(fallback, applyNamed);
                 if (palette)
@@ -2289,12 +2728,12 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             palette.hidden = !active;
             palette.value = i.value;
             const fallback = colors.querySelector(".fallback");
-            if (fallback) fallback.hidden = !active;
-            toggle.textContent = active ? "Spectrum" : "Named";
-            toggle.setAttribute("aria-pressed", String(active));
-          });
-          toggle.title =
-            "Switch between the Home Assistant palette and spectrum";
+            if (fallback) {
+              fallback.hidden = !active;
+              fallback.style.borderLeft = "18px solid " + i.value;
+            }
+          };
+          mode(!!this._named);
         }
         if (type === "entity") i.setAttribute("list", "fnb-entities");
       }
@@ -2360,33 +2799,39 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       return i;
     };
     const choice = (k) =>
-      k === "slideDirection"
-        ? ["auto", "up", "down"]
-        : k === "align"
-          ? ["left", "center", "right"]
-          : k === "easing"
-            ? ["linear", "ease", "ease-in", "ease-out", "ease-in-out"]
-            : k === "position"
-              ? ["top", "bottom", "inline"]
-              : k === "widthMode"
-                ? ["fixed", "full", "content"]
-                : k === "distribution"
-                  ? [
-                      "start",
-                      "center",
-                      "end",
-                      "space-evenly",
-                      "space-between",
-                      "space-around",
-                      ["manual", "Manual percentage placement"],
-                    ]
-                  : k === "scrollMode"
+      k === "reserveMode"
+        ? [
+            ["auto", "Automatic"],
+            ["manual", "Manual"],
+            ["none", "None"],
+          ]
+        : k === "slideDirection"
+          ? ["auto", "up", "down"]
+          : k === "align"
+            ? ["left", "center", "right"]
+            : k === "easing"
+              ? ["linear", "ease", "ease-in", "ease-out", "ease-in-out"]
+              : k === "position"
+                ? ["top", "bottom", "inline"]
+                : k === "widthMode"
+                  ? ["fixed", "full", "content"]
+                  : k === "distribution"
                     ? [
-                        ["always", "Always visible"],
-                        ["idle", "Hide while scrolling"],
-                        ["direction", "Hide down, show up"],
+                        "start",
+                        "center",
+                        "end",
+                        "space-evenly",
+                        "space-between",
+                        "space-around",
+                        ["manual", "Manual percentage placement"],
                       ]
-                    : undefined;
+                    : k === "scrollMode"
+                      ? [
+                          ["always", "Always visible"],
+                          ["idle", "Hide while scrolling"],
+                          ["direction", "Hide down, show up"],
+                        ]
+                      : undefined;
     const range = (k) =>
       k === "buttonWeight"
         ? [0.2, 8, 0.1]
@@ -2458,230 +2903,527 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       distribution: "space-evenly",
       buttonPadding: 0,
     };
-    const overrideFields = (
-      p,
-      target,
-      inherited,
-      fields,
-      scope = "bar",
-      attach = () => {},
+
+    const syncFields = [];
+    const reset = (
+      heading,
+      title,
+      local,
+      key,
+      source,
+      value,
+      context,
+      onReset,
     ) => {
-      const groups = new Map(),
-        updates = [];
-      const group = (name) => {
-        if (!groups.has(name)) {
-          const container =
-            scope === "global" && name === "Motion" ? p : block(p, name);
-          groups.set(name, el("div", container, undefined, "fields"));
-        }
-        return groups.get(name);
-      };
-      const direct = scope === "global" || scope === "catalog",
-        screenDefault = scope === "screen" && this._tab === "global";
-      const effective = () => blend(baseFields, inherited, target);
-      const refresh = () => updates.forEach((f) => f());
-      if (fields.some(([k]) => k === "borderWidth")) {
-        const parent = group("Shared appearance"),
-          mode = edges.some((k) => Object.hasOwn(target, k))
-            ? "Independent edges"
-            : "Uniform";
-        field(
-          parent,
-          "Border style",
-          mode,
-          (v) => {
-            attach();
-            if (v === "Uniform") {
-              target.borderWidth = effective().borderWidth;
-              for (const k of edges) delete target[k];
-            } else {
-              const values = effective();
-              for (const k of edges) target[k] = values[k];
-            }
-            this.render();
-          },
-          ["Uniform", "Independent edges"],
-        );
-      }
-      for (const [k, label, fallback] of fields) {
-        const independent = edges.some((key) => Object.hasOwn(target, key));
-        if (
-          (independent && k === "borderWidth") ||
-          (!independent && edges.includes(k))
-        )
-          continue;
-        const category = k.startsWith("dark")
-          ? "☾ Dark theme appearance"
-          : /Color$|^background$|^backgroundOpacity$|^buttonOpacity$/.test(k)
-            ? "☀ Light theme appearance"
-            : FIELD_GROUPS.motion.some(([key]) => key === k) ||
-                k === "scrollThreshold"
-              ? "Motion"
-              : "Shared appearance";
-        const r = el("div", group(category), undefined, "override");
-        const custom = () =>
-          Object.hasOwn(target, k) ||
-          (k === "scrollMode" && Object.hasOwn(target, "hideOnScroll"));
-        const source = () =>
-          scope === "global"
-            ? "Installation-wide default"
-            : scope === "catalog"
-              ? custom()
-                ? "Shared button value"
-                : [
-                      "show_name",
-                      "show_background",
-                      "iconSize",
-                      "buttonHeight",
-                      "buttonPadding",
-                    ].includes(k)
-                  ? "Uses bar or global default"
-                  : "Default button styling"
-              : screenDefault
-                ? custom()
-                  ? this._globalScope + " override"
-                  : "All-screen default"
-                : custom()
-                  ? "Customized for this " + scope
-                  : scope === "button"
-                    ? "Inherited from the catalog or bar"
-                    : scope === "screen" &&
-                        Object.hasOwn(
-                          this.draft.bars[this._selected] || {},
-                          k,
-                        ) &&
-                        this._tab !== "global"
-                      ? "Inherited from bar"
-                      : scope === "screen" &&
-                          this.draft.screenDefaults?.[p.dataset.screen]?.[k] !=
-                            null
-                        ? "Inherited from screen defaults"
-                        : this.draft.appearance[k] != null ||
-                            this.draft.motion[k] != null
-                          ? "Inherited from global defaults"
-                          : "Factory default";
-        const value = () => {
-          const x = effective();
-          return (
-            x[k] ??
-            (k === "darkBorderColor"
-              ? x.borderColor
-              : k === "darkBackgroundOpacity"
-                ? x.backgroundOpacity
-                : k.startsWith("dark")
-                  ? x[k[4].toLowerCase() + k.slice(5)]
-                  : null) ??
-            fallback
+      const btn = button(
+        heading,
+        "Reset " + title + " to " + source,
+        (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          ask(
+            "Reset " + title,
+            context +
+              " · Restore " +
+              source +
+              " (" +
+              JSON.stringify(typeof value === "function" ? value() : value) +
+              "). Future changes to that default will apply. Other exceptions stay in place.",
+            () => {
+              delete local[key];
+              onReset?.();
+              changed();
+            },
+            { confirm: "Reset" },
           );
-        };
-        const caption = el("span", r, "", "muted");
-        const toggle = button(r, "", () => {
-          attach();
-          if (custom()) {
-            delete target[k];
-            if (k === "scrollMode") delete target.hideOnScroll;
-          } else target[k] = value();
-          this.dirty();
-          refresh();
-          this.drawPreview();
-          if (
-            edges.includes(k) &&
-            !edges.some((key) => Object.hasOwn(target, key))
-          )
-            this.render();
-        });
+        },
+        "restore",
+      );
+      iconButton(btn, "mdi:restore");
+      const sync = () => {
+        btn.disabled = !Object.hasOwn(local, key);
+        btn.title =
+          (btn.disabled ? "Inherits " : "Reset " + title + " to ") + source;
+      };
+      sync();
+      return sync;
+    };
+    const groupReset = (p, title, message, fn) =>
+      button(p, title, () =>
+        ask(
+          title,
+          message,
+          () => {
+            fn();
+            changed();
+          },
+          { confirm: "Reset", danger: true },
+        ),
+      );
+    const fields = (
+      p,
+      title,
+      local,
+      inherited,
+      list,
+      source,
+      context,
+      attach = () => {},
+      open = false,
+    ) => {
+      if (!list.length) return;
+      const group = block(p, title);
+      group.open = open;
+      const grid = el("div", group, undefined, "fields");
+      const refreshers = syncFields;
+      const fallback = (k, v) => {
+        const light = k.replace(/^dark([A-Z])/, (_, c) => c.toLowerCase());
+        if (edges.includes(k) && local.borderWidth != null)
+          return local.borderWidth;
+        if (corners.includes(k) && local.radius != null) return local.radius;
+        return (
+          inherited[k] ??
+          (light !== k ? (local[light] ?? inherited[light]) : undefined) ??
+          v ??
+          baseFields[k] ??
+          0
+        );
+      };
+      for (const [k, label, v] of list) {
+        const get = () => fallback(k, v);
+        const own = () => Object.hasOwn(local, k);
         const input = field(
-          r,
+          grid,
           label,
-          value(),
-          (v) => {
+          local[k] ?? get(),
+          (value) => {
             attach();
-            if (scope === "catalog") this.draft.buttons[this._button] = target;
-            target[k] = v;
-            if (k === "scrollMode") delete target.hideOnScroll;
-            if (
-              [
-                "borderWidth",
-                "radius",
-                "backgroundOpacity",
-                "borderColor",
-              ].includes(k)
-            )
-              refresh();
+            local[k] = value;
+            if (k === "scrollMode") delete local.hideOnScroll;
+            if (k === "reserve") local.reserveMode = "manual";
+            for (const refresh of refreshers) refresh(input, local, k);
           },
           choice(k),
           range(k),
           false,
           () =>
-            source() +
-            (direct
-              ? ". Edit directly here. More specific overrides still apply."
-              : ". Reset to inherit a broader default. More specific overrides still apply."),
+            context +
+            ". " +
+            (own()
+              ? "Local value. Reset to follow "
+              : "Editing creates an exception to ") +
+            source +
+            ". Installed bars update after saving.",
         );
-        const wrap = input.closest(".field"),
-          meta = el("div", wrap, undefined, "scope");
-        wrap.querySelector(".heading").after(meta);
-        meta.append(caption, toggle);
-        const sync = () => {
-          caption.textContent = scope === "global" ? "" : source();
-          toggle.hidden = direct && (scope === "global" || !custom());
-          toggle.textContent =
-            scope === "catalog"
-              ? "Reset"
-              : screenDefault
-                ? custom()
-                  ? "Use all-screen default"
-                  : "Set a " + this._globalScope + "-specific default"
-                : custom()
-                  ? "Use shared setting"
-                  : "Customize for this " + scope;
-          input.sync(value(), !direct && !custom());
-        };
-        if (direct) {
-          const syncMeta = () => {
-            caption.textContent = scope === "global" ? "" : source();
-            toggle.hidden = scope === "global" || !custom();
-          };
-          wrap.addEventListener("input", syncMeta);
-          wrap.addEventListener("change", syncMeta);
-          wrap.addEventListener(
-            "value-changed",
-            () => queueMicrotask(syncMeta),
-            true,
-          );
-        }
-        updates.push(sync);
+        const sync = reset(
+          input.closest(".field").querySelector(".heading"),
+          label,
+          local,
+          k,
+          source,
+          get,
+          context,
+          () => {
+            if (k === "scrollMode") delete local.hideOnScroll;
+          },
+        );
+        refreshers.push((changedInput, target, editedKey) => {
+          if (target !== local) return;
+          sync();
+          if (
+            changedInput !== input &&
+            !own() &&
+            ((edges.includes(k) && editedKey === "borderWidth") ||
+              (corners.includes(k) && editedKey === "radius") ||
+              k === darkKey(editedKey))
+          )
+            input.sync(get());
+          if (k === "reserveMode" && editedKey === "reserve")
+            input.sync(local[k] ?? get());
+        });
       }
-      refresh();
+      groupReset(
+        group,
+        "Reset " + title,
+        context +
+          " · Remove this section’s exceptions and follow " +
+          source +
+          ".",
+        () => {
+          replaceKeys(
+            local,
+            {},
+            list.map(([k]) => k),
+          );
+          if (list.some(([k]) => k === "scrollMode")) delete local.hideOnScroll;
+        },
+      );
     };
-    const reset = (p, target, all = false) => {
-      const keys = visualFields
-        .filter(([key]) => visualKeys.has(key) && Object.hasOwn(target, key))
-        .map(([, title]) => title);
+    const themes = (
+      parent,
+      local,
+      base,
+      source,
+      context,
+      attach,
+      bar = false,
+    ) => {
+      const pair = el("div", parent, undefined, "paired");
+      for (const dark of [false, true]) {
+        const schema = themeKeys.slice(bar ? 0 : 3).map((k) => {
+          const [key, title, value] = buttonFields.find(([id]) => id === k) || [
+            k,
+            {
+              background: "Background color",
+              backgroundOpacity: "Background opacity (0–1)",
+              borderColor: "Border color",
+            }[k],
+            DEFAULTS.appearance[k],
+          ];
+          return [dark ? darkKey(key) : key, title, value];
+        });
+        fields(
+          pair,
+          dark ? "☾ Dark theme appearance" : "☀ Light theme appearance",
+          local,
+          base,
+          schema,
+          source,
+          context,
+          attach,
+        );
+      }
+    };
+    const basicStyles = buttonFields.filter(
+      ([k]) => !themeKeys.includes(k) && !k.startsWith("dark"),
+    );
+    const buttonEditor = (body, cur, local, store, id, inherited, context) => {
+      const library = this._tab === "buttons";
+      const resets = {};
+      const write = (k, v) => {
+        store(k, v);
+        resets[k]?.();
+      };
+      const actionReset = (p, k, label, value) => {
+        if (inherited)
+          resets[k] = reset(
+            p,
+            label,
+            local,
+            k,
+            library ? "factory defaults" : "Button Library or parent placement",
+            inherited[k] ?? value,
+            context,
+          );
+      };
+      const vis = block(body, "Visibility condition");
+      vis.open = !!cur.visibleWhen;
       el(
         "p",
-        p,
-        "Local appearance overrides · " +
-          (keys.join(", ") || "None") +
-          ". Button and screen overrides are listed in their own sections.",
-        "muted",
+        vis,
+        "This only controls whether the button is displayed. It never triggers an action. Missing, unknown and unavailable readings hide conditional buttons.",
       );
-      button(
-        p,
-        all ? "Reset Appearance to Shared Defaults" : "Reset screen appearance",
-        () => {
-          if (
-            !confirm(
-              "Clear local appearance" +
-                (all ? " across all screens" : " for this screen") +
-                " and local button styling? Actions, order, positioning adjustments and visibility are retained.",
-            )
-          )
-            return;
-          restoreAppearance(target, all);
-          this.dirty();
-          this.render();
+      actionReset(
+        vis.querySelector("summary"),
+        "visibleWhen",
+        "Visibility condition",
+        "Always",
+      );
+      const condition = el("div", vis);
+      const showCondition = () => {
+        condition.replaceChildren();
+        const c = Object.hasOwn(local, "visibleWhen")
+          ? local.visibleWhen
+          : cur.visibleWhen;
+        if (!c) return;
+        const description = el("p", condition);
+        const describe = () => {
+          const state = this._hass?.states?.[c.entity];
+          const friendly =
+            state?.attributes?.friendly_name ||
+            c.entity ||
+            "the selected entity";
+          description.textContent =
+            "This button will only appear when " +
+            friendly +
+            " reports " +
+            ((state && this._hass.formatEntityState?.(state, c.state)) ||
+              c.state) +
+            ".";
+        };
+        field(condition, "Condition entity", c.entity || "", async (v) => {
+          const next = {
+            entity: v,
+            state: c.state || "on",
+            registryId: "unresolved",
+          };
+          write("visibleWhen", next);
+          showCondition();
+          if (!v || !this._hass) return;
+          this._binding = (this._binding || 0) + 1;
+          this.status();
+          try {
+            const match = (await registryEntries(this._hass)).find(
+              (e) => e.entity_id === v && e.id,
+            );
+            if (local.visibleWhen === next) {
+              if (match) {
+                next.registryId = match.id;
+                this.dirty();
+              } else
+                this._status =
+                  "Condition is unresolved. The button stays hidden.";
+            }
+          } finally {
+            this._binding--;
+            this.status();
+          }
+        });
+        const input = field(condition, "Required state", c.state || "", (v) => {
+          c.state = v;
+          write("visibleWhen", c);
+          describe();
+        });
+        const list = el("datalist", condition);
+        input.setAttribute("list", (list.id = newId()));
+        const state = this._hass?.states?.[c.entity];
+        for (const v of new Set(
+          [
+            state?.state,
+            ...(state?.attributes?.options || []),
+            "on",
+            "off",
+            "open",
+            "closed",
+            "home",
+            "not_home",
+          ].filter(Boolean),
+        )) {
+          const option = el(
+            "option",
+            list,
+            (state && this._hass.formatEntityState?.(state, v)) || v,
+          );
+          option.value = v;
+        }
+        describe();
+      };
+      const policy = field(
+        vis,
+        "Show this button",
+        cur.visibleWhen ? "when" : "always",
+        (v) => {
+          this._conditionCache ??= new Map();
+          if (local.visibleWhen || cur.visibleWhen)
+            this._conditionCache.set(id, local.visibleWhen || cur.visibleWhen);
+          write(
+            "visibleWhen",
+            v === "always"
+              ? null
+              : (this._conditionCache.has(id)
+                  ? clone(this._conditionCache.get(id))
+                  : null) || {
+                  entity: "",
+                  registryId: "unresolved",
+                  state: "on",
+                },
+          );
+          showCondition();
         },
+        [
+          ["always", "Always show this button"],
+          ["when", "Only when a condition is met"],
+        ],
+      );
+      vis.insertBefore(policy.closest(".field"), condition);
+      showCondition();
+      const actions = block(body, "Tap, hold & double-tap actions");
+      actions.open = true;
+      const gestures = el("div", actions, undefined, "gestures");
+      let routes;
+      for (const [k, label] of [
+        ["tap_action", "Tap"],
+        ["hold_action", "Hold"],
+        ["double_tap_action", "Double tap"],
+      ]) {
+        let action = cur[k] || { action: "none" };
+        const d = block(gestures, label);
+        info(d.querySelector("summary"), label + " action");
+        actionReset(d.querySelector("summary"), k, label + " action", {
+          action: "none",
+        });
+        d.open = true;
+        const controls = el("div", d),
+          advanced = block(d, "Advanced action JSON"),
+          t = el("textarea", advanced);
+        t.rows = 4;
+        t.value = JSON.stringify(action, null, 2);
+        const save = (v) => {
+          action = v;
+          write(k, v);
+          t.value = JSON.stringify(v, null, 2);
+          this.dirty();
+        };
+        const picker = native(
+          controls,
+          "ui_action",
+          action,
+          (v) => {
+            const next = { ...(v || { action: "none" }) };
+            if (
+              next.navigation_path === action.navigation_path &&
+              action.dashboardId
+            )
+              next.dashboardId = action.dashboardId;
+            else delete next.dashboardId;
+            const changed = next.action !== action.action;
+            save(next);
+            if (changed) paint();
+            else if (next.action === "navigate")
+              extra.querySelector("input").value = next.navigation_path || "";
+          },
+          label + " action",
+        );
+
+        let select;
+        if (!picker || !customElements.get("ha-selector-ui_action")) {
+          const fallback = el("div", controls);
+          if (picker)
+            customElements
+              .whenDefined("ha-selector-ui_action")
+              .then(() => fallback.remove());
+          select = field(
+            fallback,
+            "Action",
+            action.action,
+            (v) => {
+              save({ action: v });
+              paint();
+            },
+            [
+              "none",
+              "navigate",
+              "url",
+              "more-info",
+              "toggle",
+              "perform-action",
+              "call-service",
+              "assist",
+            ],
+          );
+        }
+        const extra = el("div", controls);
+        const paint = () => {
+          const controls = extra;
+          controls.replaceChildren();
+          const type = action.action;
+          if (picker) picker.value = action;
+          if (select) select.value = type;
+          if (!picker || !customElements.get("ha-selector-ui_action")) {
+            const fallback = el("div", controls);
+            if (picker)
+              customElements
+                .whenDefined("ha-selector-ui_action")
+                .then(() => fallback.remove());
+            if (type === "url")
+              field(fallback, "URL", action.url_path || "", (v) =>
+                save({ ...action, url_path: v }),
+              );
+            if (["perform-action", "call-service"].includes(type)) {
+              const key =
+                type === "call-service" ? "service" : "perform_action";
+              const input = field(
+                fallback,
+                "Action name",
+                action[key] || "",
+                (v) => save({ ...action, [key]: v }),
+              );
+              const list = el("datalist", controls);
+              input.setAttribute("list", (list.id = newId()));
+              for (const [domain, services] of Object.entries(
+                this._hass?.services || {},
+              ))
+                for (const name of Object.keys(services))
+                  el("option", list).value = domain + "." + name;
+            }
+          }
+          if (type !== "navigate") return;
+          const setPath = (path, id) => {
+            const next = { ...action, navigation_path: path };
+            delete next.dashboardId;
+            if (id) next.dashboardId = id;
+            save(next);
+            if (picker) picker.value = next;
+          };
+          const path = field(
+            controls,
+            "Custom navigation path",
+            action.navigation_path || "",
+            (v) => setPath(v),
+          );
+          // ui_action already supplies a navigation picker. Supplement it with accessible panel and view results.
+          if (!picker || !customElements.get("ha-selector-ui_action")) {
+            const nav = native(
+              controls,
+              "navigation",
+              path.value,
+              (v) => {
+                path.value = v;
+                setPath(v);
+              },
+              "Navigation path",
+            );
+            if (nav && picker)
+              customElements
+                .whenDefined("ha-selector-ui_action")
+                .then(() => nav.remove());
+          }
+          const search = field(
+            controls,
+            "Search destinations",
+            "",
+            () => {},
+            null,
+            null,
+            true,
+          );
+          destinationMenu(
+            search,
+            () => (routes ??= destinations(this._hass)),
+            (item) => {
+              path.value = item.path;
+              setPath(item.path, item.id);
+            },
+          );
+        };
+        paint();
+        button(advanced, "Apply action JSON", () => {
+          try {
+            const v = JSON.parse(t.value);
+            if (!v || typeof v.action !== "string")
+              throw Error("Action object required");
+            save(v);
+            paint();
+          } catch (e) {
+            this._status = e.message;
+            this.status();
+          }
+        });
+      }
+
+      groupReset(
+        actions,
+        library ? "Reset library actions" : "Reset all placement actions",
+        context +
+          (library
+            ? " · All linked placements without exceptions will follow factory actions."
+            : " · Tap, hold and double tap will follow the parent placement or Button Library."),
+        () =>
+          replaceKeys(local, {}, [
+            "tap_action",
+            "hold_action",
+            "double_tap_action",
+          ]),
       );
     };
     const catalogNow = () => catalog(this.draft);
@@ -2689,21 +3431,26 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     if (!barIds.includes(this._selected)) this._selected = barIds[0];
     if (dockTools) {
       const pin = dockTools.firstChild;
-      if (inBars && barIds.length) {
-        const barSelect = field(
+
+      const globalKey = "";
+      if (inBars) {
+        if (!barIds.length) this._global = true;
+        field(
           dockTools,
           "Select a bar",
-          this._selected,
+          this._global ? globalKey : this._selected,
           (v) => {
-            this._selected = v;
+            this._global = v === globalKey;
+            if (v) this._selected = v;
             this.render();
           },
-          barIds.map((k) => [k, this.draft.bars[k].name || k]),
+          [
+            [globalKey, "Global Defaults"],
+            ...barIds.map((k) => [k, dft.bars[k].name || k]),
+          ],
           null,
           true,
         );
-        barSelect.title =
-          this._tab === "global" ? "Preview bar" : "Selected bar";
       }
       field(
         dockTools,
@@ -2722,70 +3469,186 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       );
       dockTools.append(pin);
     }
-    if (this._tab === "lab") {
-      this.preview = el("div", dock);
-      this.motionLab({
-        body,
-        field,
-        button,
-        row,
-        el,
-        overrideFields,
-        visualFields,
-        barIds,
-      });
-    } else if (this._tab === "bars") {
-      const top = row(body);
-      el("h3", top, "Navigation bars", "grow");
-      button(
-        top,
-        "+ Create bar",
-        () => {
-          const id = newId();
-          this.draft.bars[id] = {
-            name: "New navigation bar",
-            position: "inline",
-            reserve: 0,
-            buttons: [],
-            screens: {},
-          };
-          this._selected = id;
-          this.dirty();
+
+    let promotion;
+    if (inBars) {
+      const global = this._global,
+        id = this._selected,
+        b = global ? dft.configure : dft.bars[id],
+        name = global ? "Global Defaults" : b.name || id;
+      const category = {
+        bars: "configure",
+        appearance: "appearance",
+        lab: "motion",
+      }[this._tab];
+      const screen = this._screen || undefined,
+        context = name + " · " + (screen || "all screens") + " · " + category;
+      const functionalPage = category === "configure";
+      const quick = el("div", body, undefined, "quick");
+      field(
+        quick,
+        "Settings for screen",
+        screen || "all",
+        (v) => {
+          this._screen = v === "all" ? null : v;
+          if (this._screen) this._previewScreen = v;
           this.render();
         },
-        "primary",
+        [["all", "All screens"], ...screens],
+        null,
+        true,
       );
-      const b = this.draft.bars[this._selected];
-      if (b) {
-        const id = this._selected;
-        const quick = el("div", body, undefined, "quick");
-        field(quick, "Name", b.name || id, (v) => {
-          b.name = v;
-          dockTools.querySelector("select").selectedOptions[0].textContent =
-            v || id;
-        });
-        const actions = row(quick);
-        const more = button(actions, "More", () => {
-          openPopup(more, menu);
-          menu.querySelector("button")?.focus();
-        });
-        const menu = el("div", actions, undefined, "popup");
-        menu.hidden = true;
-        menu.setAttribute("popover", "auto");
-        more.setAttribute("aria-haspopup", "true");
-
-        button(menu, "Duplicate", () => {
-          const key = newId();
-          this.draft.bars[key] = {
-            ...clone(b),
-            name: (b.name || id) + " copy",
-          };
-          this._selected = key;
-          this.dirty();
-          this.render();
-        });
-        if (!this.editorMode)
-          this.copyButton = button(actions, "Copy card YAML", async () => {
+      if (!screen)
+        field(
+          quick,
+          "Preview screen",
+          this._previewScreen || "mobile",
+          (v) => (this._previewScreen = v),
+          screens,
+          null,
+          true,
+        );
+      this.preview = el("div", dock);
+      if (category === "motion")
+        this.motionLab({ body, field, button, el, dock });
+      const parent = global && !functionalPage ? dft[category] : b;
+      const layers = global && !functionalPage ? dft.screenDefaults : b.screens;
+      const local = screen ? layers?.[screen] || {} : parent;
+      const attach = () => {
+        if (screen) (layers || (b.screens ??= {}))[screen] = local;
+      };
+      const source = screen
+        ? global
+          ? "all-screen defaults"
+          : "bar and global defaults"
+        : global
+          ? "factory defaults"
+          : "global defaults";
+      const base = global
+        ? scopeValues(
+            screen ? { appearance: dft.appearance, motion: dft.motion } : {},
+            functionalPage && screen ? b : null,
+          )
+        : scopeValues(dft, screen ? { ...b, screens: {} } : null, screen);
+      const effective = scopeValues(dft, b, screen);
+      const keys = functionalPage
+        ? functional
+        : category === "motion"
+          ? motionKeys
+          : visualKeys;
+      if (!global && !this.editorMode)
+        promotion = (footer) => {
+          const title =
+            "Save " +
+            {
+              configure: "configuration",
+              appearance: "appearance",
+              motion: "motion settings",
+            }[category] +
+            " as global default";
+          const promoteButton = button(footer, title, () =>
+            ask(
+              title,
+              context +
+                ". " +
+                (screen
+                  ? "Replace only the " + screen + " defaults. "
+                  : "Replace defaults for all screens. ") +
+                (functionalPage
+                  ? "Only new or explicitly reset bars receive this starting layout."
+                  : "Bars inheriting these settings will update. Local exceptions stay in place.") +
+                " This saves the entire draft once, including unsaved changes.",
+              async () => {
+                if (this._saving || this._binding) return;
+                if (functionalPage && screen) {
+                  const copy = configureCopy(dft, b),
+                    dest = ((dft.configure.screens ??= {})[screen] ??= {});
+                  replaceKeys(dest, {}, functional);
+                  const merged = blend(copy, copy.screens[screen]);
+                  replaceKeys(dest, merged, functional);
+                  dest.exceptions = { ...copy.exceptions };
+                  for (const [pid, props] of Object.entries(
+                    copy.screens[screen].exceptions || {},
+                  ))
+                    dest.exceptions[pid] = {
+                      ...dest.exceptions[pid],
+                      ...props,
+                    };
+                } else promote(dft, b, category, screen);
+                changed();
+                await this.save();
+              },
+              { confirm: "Save as global default" },
+            ),
+          );
+          this.promotionButton = promoteButton;
+        };
+      if (functionalPage) {
+        const actions = row(body);
+        button(
+          actions,
+          "+ Create bar",
+          () =>
+            ask(
+              "Create bar",
+              "Copy Global Defaults’ starting arrangement. Appearance and motion stay linked.",
+              (name) => {
+                this._selected = newId();
+                this._global = false;
+                dft.bars[this._selected] = {
+                  ...configureCopy(dft, dft.configure),
+                  name,
+                };
+                changed();
+              },
+              { name: "New bar" },
+            ),
+          "primary",
+        );
+        if (!global) {
+          const menu = block(body, "Manage " + name);
+          button(menu, "Rename", () =>
+            ask(
+              "Rename bar",
+              name + " keeps its installed card references.",
+              (value) => {
+                b.name = value;
+                changed();
+              },
+              { name },
+            ),
+          );
+          button(menu, "Duplicate", () =>
+            ask(
+              "Duplicate bar",
+              "Copy " +
+                name +
+                " and its screen layouts with independent placements and the same library links.",
+              (value) => {
+                this._selected = newId();
+                dft.bars[this._selected] = { ...copyBar(b), name: value };
+                changed();
+              },
+              { name: name + " copy" },
+            ),
+          );
+          button(
+            menu,
+            "Delete",
+            () =>
+              ask(
+                "Delete bar",
+                name +
+                  " will be removed after saving. Installed cards referencing it will stop resolving.",
+                () => {
+                  delete dft.bars[id];
+                  changed();
+                },
+                { danger: true },
+              ),
+            "danger",
+          );
+          const copy = async () => {
             if (this._dirty) await this.save();
             if (
               this._dirty ||
@@ -2818,289 +3681,388 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               this._status = "Card YAML shown";
             }
             this.status();
-          });
-        this.notice = el("p", body);
-        button(
-          menu,
-          "Delete",
-          () => {
-            if (
-              !window.confirm(
-                "Delete this bar? Existing cards referencing it will no longer render.",
-              )
-            )
-              return;
-            delete this.draft.bars[id];
-            this._selected = null;
-            this.dirty();
-            this.render();
-          },
-          "danger",
-        );
-        if (this.copyButton) actions.prepend(this.copyButton);
-        const preview = row(quick);
-        field(
-          preview,
-          "Preview screen",
-          this._previewScreen || "mobile",
-          (v) => {
-            this._previewScreen = v;
-            this.drawPreview();
-          },
-          ["mobile", "tablet", "desktop"],
-          undefined,
-          true,
-        );
-        button(preview, "Test hide / return", () => {
-          this.cycle();
-        });
-        this.preview = el("div", dock);
-        const p = block(body, "Position & layout");
-        p.open = true;
-        const layout = el("div", p, undefined, "fields");
-        for (const [key, label] of [
-          ["position", "Position"],
-          ["offset", "Vertical offset (px)"],
-          ["reserve", "Reserved space (px)"],
-        ])
-          field(
-            layout,
-            label,
-            b[key] ?? (key === "position" ? "inline" : 0),
-            (v) => (b[key] = v),
-            choice(key),
-          );
-        field(layout, "Visible", b.visible !== false, (v) => (b.visible = v));
-        const buttons = block(body, "Buttons & order");
-        buttons.open = true;
-        const pair = el("div", body, undefined, "paired");
-        pair.append(p, buttons);
-        b.buttons ??= [];
-        for (let i = 0; i < b.buttons.length; i++) {
-          const key = b.buttons[i],
-            r = row(buttons);
-          el("span", r, catalogNow()[key]?.name || key, "grow");
-          button(r, "↑", () => {
-            if (i) {
-              [b.buttons[i - 1], b.buttons[i]] = [
-                b.buttons[i],
-                b.buttons[i - 1],
-              ];
-              this.dirty();
-              this.render();
-            }
-          }).disabled = i === 0;
-          button(r, "↓", () => {
-            if (i < b.buttons.length - 1) {
-              [b.buttons[i + 1], b.buttons[i]] = [
-                b.buttons[i],
-                b.buttons[i + 1],
-              ];
-              this.dirty();
-              this.render();
-            }
-          }).disabled = i === b.buttons.length - 1;
-          button(r, "Remove", () => {
-            b.buttons.splice(i, 1);
-            this.dirty();
-            this.render();
-          });
+          };
+          if (!this.editorMode)
+            this.copyButton = button(actions, "Copy card YAML", () =>
+              this._dirty
+                ? ask(
+                    "Save & Copy YAML",
+                    "Save all draft changes and verify them before copying " +
+                      name +
+                      ".",
+                    copy,
+                  )
+                : copy(),
+            );
+          this.notice = el("p", body);
         }
-        const add = row(buttons),
-          sel = el("select", add);
-        for (const [key, value] of Object.entries(catalogNow())) {
-          const opt = el("option", sel, value.name || key);
-          opt.value = key;
-        }
-        button(add, "Add button", () => {
-          if (sel.value) {
-            b.buttons.push(sel.value);
-            this.dirty();
-            this.render();
-          }
-        }).disabled = !sel.options.length;
-        const perButton = block(
-          body,
-          "Individual button placement & appearance",
-        );
         el(
           "p",
-          perButton,
-          "These exceptions apply only to this bar. Edit shared buttons in the Button Library. For exact positions, choose Manual percentage placement in Appearance.",
+          body,
+          global
+            ? "New bars copy this layout. Existing bars keep their arrangement."
+            : "Each placement follows its shared button until you edit it here. Use spacing to group adjacent buttons.",
         );
-        for (const key of new Set(b.buttons)) {
-          const shared = catalogNow()[key];
-          if (!shared) continue;
-          const d = block(perButton, shared.name || key);
-          const o = b.buttonOverrides?.[key] || {};
-          overrideFields(
-            d,
-            o,
-            {
-              ...this.draft.appearance,
-              ...b,
-              ...shared,
-              icon: shared.icon || "mdi:gesture-tap",
-              name: shared.name || key,
-              show_name:
-                shared.show_name ??
-                b.showLabels ??
-                this.draft.appearance.showLabels ??
-                false,
-              iconSize:
-                shared.iconSize ??
-                b.iconSize ??
-                this.draft.appearance.iconSize ??
-                23,
-              iconColor: shared.iconColor || "",
-              show_background:
-                shared.show_background ??
-                b.buttonBackground ??
-                this.draft.appearance.buttonBackground ??
-                true,
-              buttonWeight: shared.buttonWeight ?? 1,
-              spaceBefore: shared.spaceBefore ?? 0,
-              spaceAfter: shared.spaceAfter ?? 0,
-              offsetX: shared.offsetX ?? 0,
-              offsetY: shared.offsetY ?? 0,
-              anchorPercent:
-                shared.anchorPercent ??
-                (100 * (b.buttons.indexOf(key) + 0.5)) / b.buttons.length,
-            },
-            [
-              ["name", "Label"],
-              ["icon", "Icon"],
-              ["show_name", "Show label"],
-              ...buttonFields,
-              ["buttonWeight", "Relative button width"],
-              ["spaceBefore", "Space before (px)"],
-              ["spaceAfter", "Space after (px)"],
-              ["offsetX", "Horizontal adjustment (px)"],
-              ["offsetY", "Vertical adjustment (px)"],
-              ["anchorPercent", "Manual horizontal position (%)"],
-            ],
-            "button",
+        const pair = el("div", body, undefined, "paired");
+        fields(
+          pair,
+          "Arrangement",
+          local,
+          {
+            distribution: screen
+              ? (b.distribution ?? base.distribution)
+              : base.distribution,
+          },
+          [["distribution", "Button distribution"]],
+          screen ? "all-screen arrangement" : "original distribution",
+          context,
+          attach,
+          true,
+        );
+        const order = block(pair, "Buttons & order");
+        order.open = true;
+        if (screen && local.placements)
+          groupReset(
+            order,
+            "Inherit button order",
+            context +
+              " · Resume the all-screen button list and order. Matching placements keep their exceptions.",
             () => {
-              (b.buttonOverrides ??= {})[key] = o;
+              delete local.buttons;
+              delete local.placements;
             },
           );
-          const t = el("textarea", d);
-          t.rows = 3;
-          t.value = JSON.stringify(o, null, 2);
-          d.addEventListener("change", (event) => {
-            if (event.target !== t) t.value = JSON.stringify(o, null, 2);
+        const positions = local.placements ?? b.placements ?? [];
+        const arrange = (list) => {
+          attach();
+          local.placements = list;
+          local.buttons = list.map((p) => p.key);
+          changed();
+        };
+        const cats = catalogNow();
+        positions.forEach(({ key, id: pid }, i) => {
+          const r = row(order);
+          el("span", r, cats[key]?.name || key, "grow");
+          for (const [delta, icon] of [
+            [-1, "up"],
+            [1, "down"],
+          ]) {
+            const move = button(r, "Move " + (i + 1) + " " + icon, () => {
+              const list = positions.slice();
+              list.splice(i, 1);
+              list.splice(i + delta, 0, positions[i]);
+              arrange(list);
+            });
+            move.disabled = !positions[i + delta];
+            iconButton(move, "mdi:arrow-" + icon);
+          }
+          const remove = button(r, "Remove placement " + (i + 1), () =>
+            ask(
+              "Remove placement",
+              context +
+                " · Remove " +
+                (cats[key]?.name || key) +
+                " at position " +
+                (i + 1) +
+                " only. The shared button stays available.",
+              () => {
+                arrange(positions.filter((p) => p.id !== pid));
+              },
+              { danger: true },
+            ),
+          );
+          iconButton(remove, "mdi:minus-circle-outline");
+        });
+        const r = row(order),
+          select = el("select", r);
+        for (const [key, item] of Object.entries(cats))
+          select.add(new Option(item.name || key, key));
+        button(r, "Add button", () =>
+          arrange([...positions, { key: select.value, id: newId() }]),
+        ).disabled = !select.options.length;
+        const details = block(body, "Individual button placements");
+        positions.forEach(({ key, id: pid }, i) => {
+          const shared = cats[key];
+          if (!shared) return;
+          const title = (shared.name || key) + " · " + (i + 1);
+          const panel = block(details, title);
+          panel.dataset.sectionKey = details.dataset.sectionKey + "/" + pid;
+          const inherited = {
+            ...buttonDefaults(effective),
+            ...shared,
+            ...(screen ? b.exceptions?.[pid] : {}),
+          };
+          const props = local.exceptions?.[pid] || {};
+          const connect = () => {
+            attach();
+            (local.exceptions ??= {})[pid] = props;
+          };
+          const origin = screen
+            ? "parent placement or Button Library"
+            : "Button Library and bar defaults";
+          const here = context + " · " + title;
+          fields(
+            panel,
+            "Placement",
+            props,
+            inherited,
+            [
+              ["buttonWeight", "Relative button width", 1],
+              ["spaceBefore", "Space before (px)", 0],
+              ["spaceAfter", "Space after (px)", 0],
+              ["offsetX", "Horizontal adjustment (px)", 0],
+              ["offsetY", "Vertical adjustment (px)", 0],
+              [
+                "anchorPercent",
+                "Manual horizontal position (%)",
+                (100 * (i + 0.5)) / positions.length,
+              ],
+            ],
+            origin,
+            here,
+            connect,
+            true,
+          );
+          fields(
+            panel,
+            "Button appearance",
+            props,
+            inherited,
+            [
+              ["name", "Label", key],
+              ["icon", "Icon", "mdi:gesture-tap"],
+              ["show_name", "Show label", false],
+              ...basicStyles,
+            ],
+            origin,
+            here,
+            connect,
+          );
+          themes(panel, props, inherited, origin, here, connect);
+          buttonEditor(
+            panel,
+            clone({ ...inherited, ...props }),
+            props,
+            (k, v) => {
+              connect();
+              props[k] = v;
+            },
+            pid,
+            inherited,
+            here,
+          );
+          const advanced = block(panel, "Advanced placement JSON");
+          const json = el("textarea", advanced);
+          json.rows = 4;
+          const protectedKeys = [
+            "entity",
+            "entityRegistryId",
+            "doorEntity",
+            "doorRegistryId",
+            "visibleWhen",
+            "tap_action",
+            "hold_action",
+            "double_tap_action",
+          ];
+          const editable = () =>
+            Object.fromEntries(
+              Object.entries(props).filter(([k]) => !protectedKeys.includes(k)),
+            );
+          const updateJson = () =>
+            (json.value = JSON.stringify(editable(), null, 2));
+          updateJson();
+          panel.addEventListener("change", (e) => {
+            if (!advanced.contains(e.target)) updateJson();
           });
-          button(d, "Apply override JSON", () => {
+          button(advanced, "Apply override JSON", () => {
             try {
-              const v = JSON.parse(t.value);
-              if (!v || typeof v !== "object" || Array.isArray(v))
-                throw Error("Override object required");
+              const value = JSON.parse(json.value);
               if (
-                [
-                  "entity",
-                  "entityRegistryId",
-                  "doorEntity",
-                  "doorRegistryId",
-                  "tap_action",
-                  "hold_action",
-                  "double_tap_action",
-                ].some((k) => Object.hasOwn(v, k))
+                !value ||
+                typeof value !== "object" ||
+                Array.isArray(value) ||
+                protectedKeys.some((k) => Object.hasOwn(value, k))
               )
                 throw Error(
-                  "Entity bindings and actions belong in the shared catalog.",
+                  "Use the dedicated controls for entity bindings, conditions and actions.",
                 );
-              (b.buttonOverrides ??= {})[key] = v;
-              this.dirty();
-              this.render();
-            } catch (e) {
-              this._status = e.message;
+              ask(
+                "Apply override JSON",
+                here + " · Replace placement styling and spacing in the draft.",
+                () => {
+                  connect();
+                  local.exceptions[pid] = {
+                    ...Object.fromEntries(
+                      Object.entries(props).filter(([k]) =>
+                        protectedKeys.includes(k),
+                      ),
+                    ),
+                    ...value,
+                  };
+                  changed();
+                },
+              );
+            } catch (error) {
+              this._status = error.message;
               this.status();
             }
           });
-        }
-        const visual = block(body, "Appearance & animation overrides");
-        visual.dataset.appearance = "";
-        reset(visual, b, true);
-        overrideFields(
-          visual,
-          b,
-          blend(this.draft.appearance, this.draft.motion),
-          visualFields,
+        });
+      } else {
+        el(
+          "p",
+          body,
+          context +
+            " · Edit directly. A highlighted restore icon identifies a local value. Reset it to follow " +
+            source +
+            ".",
         );
-        const screens = block(body, "Screen-specific visibility and behavior");
-        screens.open = true;
-
-        for (const screen of ["mobile", "tablet", "desktop"]) {
-          const d = block(screens, screen[0].toUpperCase() + screen.slice(1));
-          const t = b.screens?.[screen] || {};
-          const attach = () => {
-            (b.screens ??= {})[screen] = t;
-          };
-          d.dataset.screen = screen;
-          reset(d, t);
-          const order = field(
-            d,
-            "Button IDs (comma separated)",
-            (t.buttons || b.buttons || []).join(", "),
-            (v) => (
-              attach(),
-              (t.buttons = v
-                .split(",")
-                .map((x) => x.trim())
-                .filter(Boolean))
-            ),
-          );
-          order.title = Object.keys(catalogNow()).join(", ");
-          button(d, "Inherit button order", () => {
-            delete t.buttons;
-            this.dirty();
-            this.render();
-          });
-          overrideFields(
-            d,
-            t,
-            blend(
-              { position: "inline", offset: 0, reserve: 0, visible: true },
-              this.draft.appearance,
-              this.draft.motion,
-              this.draft.screenDefaults?.[screen],
-              b,
-            ),
+        const renderFields = (title, list, open) =>
+          fields(body, title, local, base, list, source, context, attach, open);
+        if (category === "appearance") {
+          renderFields(
+            "Position & visibility",
             [
-              ["visible", "Visible"],
               ["position", "Position"],
+              ["visible", "Visible"],
+              ["align", "Horizontal alignment"],
+              ["xOffset", "Horizontal offset (px)"],
               ["offset", "Vertical offset (px)"],
-              ["reserve", "Reserved space (px)"],
-              ...visualFields,
+              ["edgeMargin", "Screen edge margin (px)"],
+              ["reserveMode", "Reserve dashboard space"],
+              ["reserve", "Manual reservation (px)"],
             ],
-            "screen",
-            attach,
+            true,
           );
-          button(d, "Reset screen overrides", () => {
-            delete b.screens?.[screen];
-            this.dirty();
-            this.render();
-          });
-        }
-        this.drawPreview();
-      } else el("p", body, "Create a navigation bar to begin.");
+          renderFields(
+            "Dimensions & spacing",
+            visualFields.filter(([k]) =>
+              [
+                "widthMode",
+                "width",
+                "height",
+                "padding",
+                "gap",
+                "blur",
+              ].includes(k),
+            ),
+            true,
+          );
+          renderFields("Borders & corners", [
+            ["borderWidth", "Border thickness (px)"],
+            ...extraFields.filter(([k]) => edges.includes(k)),
+            ["radius", "Corner radius (px)"],
+            ...extraFields.filter(([k]) => corners.includes(k)),
+          ]);
+          renderFields("Button defaults", [
+            ["showLabels", "Show labels"],
+            ["buttonBackground", "Button backgrounds"],
+            ...basicStyles.filter(([k]) => k !== "show_background"),
+          ]);
+          themes(body, local, base, source, context, attach, true);
+        } else
+          renderFields(
+            "Motion settings",
+            visualFields.filter(([k]) => motionKeys.includes(k)),
+            true,
+          );
+      }
+
+      if (screen) {
+        const tools = block(body, "Screen tools");
+        const from = field(
+          tools,
+          "Source screen",
+          screens.find((s) => s !== screen),
+          () => {},
+          screens.filter((s) => s !== screen),
+          null,
+          true,
+        );
+        button(tools, "Copy screen settings", () =>
+          ask(
+            "Copy screen settings",
+            context +
+              " · Replace this screen’s " +
+              category +
+              " exceptions with those from " +
+              from.value +
+              ".",
+            () => {
+              attach();
+              replaceKeys(local, layers?.[from.value] || {}, keys);
+              changed();
+            },
+          ),
+        );
+        groupReset(
+          tools,
+          "Reset this screen",
+          context +
+            " · Remove this screen’s " +
+            category +
+            " exceptions and follow all-screen rules.",
+          () => replaceKeys(local, {}, keys),
+        );
+      }
+      groupReset(
+        body,
+        "Reset " + category + " settings",
+        name +
+          " · All screens. " +
+          (functionalPage
+            ? global
+              ? "Restore the starter button arrangement."
+              : "Replace the arrangement and placement exceptions with a copy of Global Defaults."
+            : "Clear " +
+              category +
+              " exceptions and follow " +
+              (global ? "factory" : "global") +
+              " defaults."),
+        () => {
+          const start = functionalPage
+            ? global
+              ? migrateSettings({ buttons: dft.buttons }).configure
+              : configureCopy(dft, dft.configure)
+            : {};
+          replaceKeys(parent, start, keys);
+          for (const s of screens) {
+            if (layers?.[s] || start.screens?.[s])
+              replaceKeys(
+                ((global && !functionalPage
+                  ? dft.screenDefaults
+                  : (b.screens ??= {}))[s] ??= {}),
+                start.screens?.[s] || {},
+                keys,
+              );
+          }
+        },
+      );
+      this.drawPreview();
     } else if (this._tab === "buttons") {
       const top = row(body);
       el("h3", top, "Shared buttons", "grow");
       button(
         top,
         "+ New button",
-        () => {
-          const id = newId();
-          this.draft.buttons[id] = {
-            name: "New button",
-            icon: "mdi:gesture-tap",
-            tap_action: { action: "none" },
-          };
-          this._button = id;
-          this.dirty();
-          this.render();
-        },
+
+        () =>
+          ask(
+            "Create button",
+            "Add a reusable definition to the Button Library.",
+            (name) => {
+              const id = newId();
+              this.draft.buttons[id] = {
+                name,
+                icon: "mdi:gesture-tap",
+                tap_action: { action: "none" },
+              };
+              this._button = id;
+              this.dirty();
+              this.render();
+            },
+            { name: "New button" },
+          ),
         "primary",
       );
       const cats = catalogNow(),
@@ -3153,21 +4115,29 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             choose.onchange();
           }
         };
-        button(top, "Duplicate", () => {
-          if (this._binding) return;
-          const key = newId();
-          this.draft.buttons[key] = {
-            ...clone(catalogNow()[id]),
-            name: (catalogNow()[id].name || id) + " copy",
-          };
-          this._button = key;
-          this.dirty();
-          this.render();
-        });
+
+        button(top, "Duplicate", () =>
+          ask(
+            "Duplicate button",
+            "Copy " + (cur.name || id) + " as an independent library button.",
+            (name) => {
+              if (this._binding) return;
+              const key = newId();
+              this.draft.buttons[key] = {
+                ...clone(catalogNow()[id]),
+                name,
+              };
+              this._button = key;
+              this.dirty();
+              this.render();
+            },
+            { name: (cur.name || id) + " copy" },
+          ),
+        );
         el(
           "p",
           body,
-          "Editing a shared button. Changes apply wherever this button is used. Set exceptions in Navigation Bars.",
+          "Editing a shared button. Changes apply wherever this button is used. Set exceptions in Nav Bars → Configure.",
         );
         const basics = el("div", body, undefined, "fields");
 
@@ -3176,11 +4146,18 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           this.draft.buttons[id] ??= local;
           this.draft.buttons[id][k] = v;
         };
-        field(basics, "Label", cur.name || "", (v) => {
-          write("name", v);
-          const o = [...choose.options].find((o) => o.value === id);
-          if (o) o.textContent = v || id;
-        });
+
+        button(top, "Rename", () =>
+          ask(
+            "Rename button",
+            "Update " + (cur.name || id) + " wherever its label is inherited.",
+            (name) => {
+              write("name", name);
+              changed();
+            },
+            { name: cur.name || id },
+          ),
+        );
         field(basics, "Icon", cur.icon || "", (v) => write("icon", v));
         field(basics, "Entity ID", cur.entity || "", async (v) => {
           write("entity", v);
@@ -3228,313 +4205,51 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           write("spinWhenActive", v),
         );
 
-        overrideFields(
+        const base = {
+          ...buttonDefaults(scopeValues(dft)),
+          ...DEFAULTS.buttons[id],
+        };
+        const attach = () => (dft.buttons[id] ??= local);
+        fields(
           body,
+          "Button appearance",
           local,
-          {
-            ...this.draft.appearance,
-            ...DEFAULTS.buttons[id],
-            show_name: this.draft.appearance.showLabels ?? false,
-            show_background: this.draft.appearance.buttonBackground ?? true,
-          },
+          base,
           [
-            ["show_name", "Show label"],
-            ...buttonFields,
+            ["show_name", "Show label", false],
+            ...basicStyles,
             ["buttonWeight", "Relative button width", 1],
           ],
-          "catalog",
+          "bar or factory defaults",
+          cur.name || id,
+          attach,
         );
-        const vis = block(body, "Visibility condition");
-        vis.open = !!cur.visibleWhen;
-        el(
-          "p",
-          vis,
-          "This only controls whether the button is displayed. It never triggers an action. Missing, unknown and unavailable readings hide conditional buttons.",
+        themes(
+          body,
+          local,
+          base,
+          "bar or factory defaults",
+          cur.name || id,
+          attach,
         );
-        const condition = el("div", vis);
-        const showCondition = () => {
-          condition.replaceChildren();
-          const c = local.visibleWhen;
-          if (!c) return;
-          const description = el("p", condition);
-          const describe = () => {
-            const state = this._hass?.states?.[c.entity];
-            const friendly =
-              state?.attributes?.friendly_name ||
-              c.entity ||
-              "the selected entity";
-            description.textContent =
-              "This button will only appear when " +
-              friendly +
-              " reports " +
-              ((state && this._hass.formatEntityState?.(state, c.state)) ||
-                c.state) +
-              ".";
-          };
-          field(condition, "Condition entity", c.entity || "", async (v) => {
-            const next = {
-              entity: v,
-              state: c.state || "on",
-              registryId: "unresolved",
-            };
-            write("visibleWhen", next);
-            showCondition();
-            if (!v || !this._hass) return;
-            this._binding = (this._binding || 0) + 1;
-            this.status();
-            try {
-              const match = (await registryEntries(this._hass)).find(
-                (e) => e.entity_id === v && e.id,
-              );
-              if (local.visibleWhen === next) {
-                if (match) {
-                  next.registryId = match.id;
-                  this.dirty();
-                } else
-                  this._status =
-                    "Condition is unresolved. The button stays hidden.";
-              }
-            } finally {
-              this._binding--;
-              this.status();
-            }
-          });
-          const input = field(
-            condition,
-            "Required state",
-            c.state || "",
-            (v) => {
-              c.state = v;
-              describe();
-            },
-          );
-          const list = el("datalist", condition);
-          input.setAttribute("list", (list.id = newId()));
-          const state = this._hass?.states?.[c.entity];
-          for (const v of new Set(
-            [
-              state?.state,
-              ...(state?.attributes?.options || []),
-              "on",
-              "off",
-              "open",
-              "closed",
-              "home",
-              "not_home",
-            ].filter(Boolean),
-          )) {
-            const option = el(
-              "option",
-              list,
-              (state && this._hass.formatEntityState?.(state, v)) || v,
-            );
-            option.value = v;
-          }
-          describe();
-        };
-        const policy = field(
-          vis,
-          "Show this button",
-          cur.visibleWhen ? "when" : "always",
-          (v) => {
-            this._conditionCache ??= new Map();
-            if (local.visibleWhen)
-              this._conditionCache.set(id, local.visibleWhen);
-            write(
-              "visibleWhen",
-              v === "always"
-                ? null
-                : this._conditionCache.get(id) || {
-                    entity: "",
-                    registryId: "unresolved",
-                    state: "on",
-                  },
-            );
-            showCondition();
-          },
-          [
-            ["always", "Always show this button"],
-            ["when", "Only when a condition is met"],
-          ],
+        buttonEditor(
+          body,
+          clone(cur),
+          local,
+          write,
+          id,
+          DEFAULTS.buttons[id] || {},
+          cur.name || id,
         );
-        vis.insertBefore(policy.closest(".field"), condition);
-        showCondition();
-        const actions = block(body, "Tap, hold & double-tap actions");
-        actions.open = true;
-        const gestures = el("div", actions, undefined, "gestures");
-        let routes;
-        for (const [k, label] of [
-          ["tap_action", "Tap"],
-          ["hold_action", "Hold"],
-          ["double_tap_action", "Double tap"],
-        ]) {
-          let action = cur[k] || { action: "none" };
-          const d = block(gestures, label);
-          info(d.querySelector("summary"), label + " action");
-          d.open = true;
-          const controls = el("div", d),
-            advanced = block(d, "Advanced action JSON"),
-            t = el("textarea", advanced);
-          t.rows = 4;
-          t.value = JSON.stringify(action, null, 2);
-          const save = (v) => {
-            action = v;
-            write(k, v);
-            t.value = JSON.stringify(v, null, 2);
-            this.dirty();
-          };
-          const picker = native(
-            controls,
-            "ui_action",
-            action,
-            (v) => {
-              const next = { ...(v || { action: "none" }) };
-              if (
-                next.navigation_path === action.navigation_path &&
-                action.dashboardId
-              )
-                next.dashboardId = action.dashboardId;
-              else delete next.dashboardId;
-              const changed = next.action !== action.action;
-              save(next);
-              if (changed) paint();
-              else if (next.action === "navigate")
-                extra.querySelector("input").value = next.navigation_path || "";
-            },
-            label + " action",
-          );
-
-          let select;
-          if (!picker || !customElements.get("ha-selector-ui_action")) {
-            const fallback = el("div", controls);
-            if (picker)
-              customElements
-                .whenDefined("ha-selector-ui_action")
-                .then(() => fallback.remove());
-            select = field(
-              fallback,
-              "Action",
-              action.action,
-              (v) => {
-                save({ action: v });
-                paint();
-              },
-              [
-                "none",
-                "navigate",
-                "url",
-                "more-info",
-                "toggle",
-                "perform-action",
-                "call-service",
-                "assist",
-              ],
-            );
-          }
-          const extra = el("div", controls);
-          const paint = () => {
-            const controls = extra;
-            controls.replaceChildren();
-            const type = action.action;
-            if (picker) picker.value = action;
-            if (select) select.value = type;
-            if (!picker || !customElements.get("ha-selector-ui_action")) {
-              const fallback = el("div", controls);
-              if (picker)
-                customElements
-                  .whenDefined("ha-selector-ui_action")
-                  .then(() => fallback.remove());
-              if (type === "url")
-                field(fallback, "URL", action.url_path || "", (v) =>
-                  save({ ...action, url_path: v }),
-                );
-              if (["perform-action", "call-service"].includes(type)) {
-                const key =
-                  type === "call-service" ? "service" : "perform_action";
-                const input = field(
-                  fallback,
-                  "Action name",
-                  action[key] || "",
-                  (v) => save({ ...action, [key]: v }),
-                );
-                const list = el("datalist", controls);
-                input.setAttribute("list", (list.id = newId()));
-                for (const [domain, services] of Object.entries(
-                  this._hass?.services || {},
-                ))
-                  for (const name of Object.keys(services))
-                    el("option", list).value = domain + "." + name;
-              }
-            }
-            if (type !== "navigate") return;
-            const setPath = (path, id) => {
-              const next = { ...action, navigation_path: path };
-              delete next.dashboardId;
-              if (id) next.dashboardId = id;
-              save(next);
-              if (picker) picker.value = next;
-            };
-            const path = field(
-              controls,
-              "Custom navigation path",
-              action.navigation_path || "",
-              (v) => setPath(v),
-            );
-            // ui_action already supplies a navigation picker. Supplement it with accessible panel and view results.
-            if (!picker || !customElements.get("ha-selector-ui_action")) {
-              const nav = native(
-                controls,
-                "navigation",
-                path.value,
-                (v) => {
-                  path.value = v;
-                  setPath(v);
-                },
-                "Navigation path",
-              );
-              if (nav && picker)
-                customElements
-                  .whenDefined("ha-selector-ui_action")
-                  .then(() => nav.remove());
-            }
-            const search = field(
-              controls,
-              "Search destinations",
-              "",
-              () => {},
-              null,
-              null,
-              true,
-            );
-            destinationMenu(
-              search,
-              () => (routes ??= destinations(this._hass)),
-              (item) => {
-                path.value = item.path;
-                setPath(item.path, item.id);
-              },
-            );
-          };
-          paint();
-          button(advanced, "Apply action JSON", () => {
-            try {
-              const v = JSON.parse(t.value);
-              if (!v || typeof v.action !== "string")
-                throw Error("Action object required");
-              save(v);
-              paint();
-            } catch (e) {
-              this._status = e.message;
-              this.status();
-            }
-          });
-        }
         this.drawPreview();
         button(
           body,
           "Delete button",
           () => {
-            const used = Object.entries(this.draft.bars)
+            const used = [
+              ["Global Defaults", dft.configure],
+              ...Object.entries(dft.bars),
+            ]
               .filter(([, b]) =>
                 [b, ...Object.values(b.screens || {})].some(
                   (s) =>
@@ -3543,175 +4258,105 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
                 ),
               )
               .map(([k, b]) => b.name || k);
-            if (
-              !window.confirm(
-                "Delete " +
-                  (catalogNow()[id].name || id) +
-                  " from the Button Library? " +
-                  (used.length
-                    ? "This also removes it and its local exceptions from " +
-                      used.length +
-                      " bar(s) including screen layouts.\n" +
-                      used.join("\n")
-                    : "No bars currently use it."),
-              )
-            )
-              return;
-            this.draft.buttons[id] = null;
-            for (const b of Object.values(this.draft.bars)) {
-              for (const layer of [b, ...Object.values(b.screens || {})]) {
-                if (Array.isArray(layer.buttons))
-                  layer.buttons = layer.buttons.filter((k) => k !== id);
-                if (layer.buttonOverrides) delete layer.buttonOverrides[id];
-              }
-            }
-            this._conditionCache?.delete(id);
-            this._button = null;
-            this.dirty();
-            this.render();
+
+            ask(
+              "Delete button",
+              "Remove " +
+                (cur.name || id) +
+                " from the Button Library and delete its placements and exceptions. " +
+                (used.length
+                  ? "Affected layouts — " + used.join(", ")
+                  : "No layouts reference it."),
+              () => {
+                dft.buttons[id] = null;
+                for (const b of [dft.configure, ...Object.values(dft.bars)]) {
+                  const layers = [b, ...Object.values(b.screens || {})];
+                  const ids = layers
+                    .flatMap((layer) => layer.placements || [])
+                    .filter((p) => p.key === id)
+                    .map((p) => p.id);
+                  for (const layer of layers) {
+                    if (layer.placements)
+                      layer.placements = layer.placements.filter(
+                        (p) => p.key !== id,
+                      );
+                    if (layer.exceptions)
+                      for (const pid of ids) delete layer.exceptions[pid];
+                    if (Array.isArray(layer.buttons))
+                      layer.buttons = layer.buttons.filter((k) => k !== id);
+                    if (layer.buttonOverrides) delete layer.buttonOverrides[id];
+                  }
+                }
+                this._conditionCache?.delete(id);
+                this._button = null;
+                this.dirty();
+                this.render();
+              },
+              { danger: true },
+            );
           },
           "danger",
         );
       }
-    } else if (this._tab === "global") {
-      this.preview = el("div", dock);
-      const screens = ["all", "mobile", "tablet", "desktop"];
-      const scope = this._globalScope || "all";
-      const targetBar = this.draft.bars[this._selected];
+    } else if (this._tab === "settings") {
+      dock.remove();
+      el("h3", body, "Application Settings");
       el(
-        "h3",
+        "p",
         body,
-        "Editing global defaults · " +
-          (scope === "all" ? "all screens" : scope),
+        "Screen widths use the browser viewport in CSS pixels. These limits apply to all bars, previews and visibility rules after saving.",
       );
-      if (targetBar) {
-        const screen = this._previewScreen || "mobile";
-        el(
-          "p",
-          body,
-          "Previewing " +
-            (targetBar.name || this._selected) +
-            " on " +
-            screen +
-            ". Selecting a bar only changes the preview.",
-        );
-        if (
-          [targetBar, targetBar.screens?.[screen]].some(
-            (t) =>
-              t &&
-              (Object.keys(t).some((k) =>
-                visualFields.some(([key]) => k === key),
-              ) ||
-                Object.values(t.buttonOverrides || {}).some(
-                  (x) => Object.keys(x).length,
-                )),
-          )
-        ) {
-          const msg = row(body);
-          el(
-            "span",
-            msg,
-            "Local settings may override these defaults.",
-            "muted",
-          );
-          button(msg, "Review bar overrides", () => {
-            switchTab("bars");
-            const control = this.shadowRoot.querySelector("[data-appearance]");
-            if (control) {
-              control.open = true;
-              control.scrollIntoView({ block: "center" });
+      const bp = dft.breakpoints;
+      const grid = el("div", body, undefined, "fields");
+      const note = el("p", body);
+      const explain = () =>
+        (note.textContent =
+          "Mobile through " +
+          bp.mobileMax +
+          " px · Tablet " +
+          (+bp.mobileMax + 1) +
+          "–" +
+          bp.tabletMax +
+          " px · Desktop from " +
+          (+bp.tabletMax + 1) +
+          " px");
+      for (const [k, label] of [
+        ["mobileMax", "Mobile maximum (px)"],
+        ["tabletMax", "Tablet maximum (px)"],
+      ]) {
+        const input = field(
+          grid,
+          label,
+          +bp[k],
+          (v) => {
+            const next = { ...bp, [k]: v };
+            if (
+              !Number.isInteger(v) ||
+              next.mobileMax < 240 ||
+              next.mobileMax > 3000 ||
+              next.tabletMax > 6000 ||
+              +next.tabletMax <= +next.mobileMax
+            ) {
+              input.value = bp[k];
+              note.textContent =
+                "Enter whole pixels. Mobile must be 240–3000 and tablet must be higher, up to 6000.";
+              return;
             }
-          });
-        }
-      }
-
-      field(
-        body,
-        "Settings for screen",
-        scope,
-        (v) => {
-          this._globalScope = v;
-          if (v !== "all") this._previewScreen = v;
-          this.render();
-        },
-        screens,
-        undefined,
-        true,
-      );
-      if (scope !== "all") {
-        const target = this.draft.screenDefaults[scope] || {};
-        const copy = row(body);
-        const select = el("select", copy);
-        for (const k of screens.filter((k) => k !== scope)) {
-          const o = el("option", select, k);
-          o.value = k;
-        }
-        button(copy, "Copy settings from selected screen", () => {
-          const source = select.value;
-          const effective = blend(
-            baseFields,
-            this.draft.appearance,
-            this.draft.motion,
-            this.draft.screenDefaults[source],
-          );
-          this.draft.screenDefaults[scope] = clone(effective);
-          this.dirty();
-          this.render();
-        });
-        const section = block(
-          body,
-          "Screen defaults (all bars inherit these unless customized)",
-        );
-        section.open = true;
-        reset(section, target);
-        overrideFields(
-          section,
-          target,
-          blend(this.draft.appearance, this.draft.motion),
-          visualFields,
-          "screen",
-          () => {
-            this.draft.screenDefaults[scope] = target;
-          },
-        );
-        this.drawPreview();
-      } else {
-        for (const section of ["appearance", "motion"]) {
-          const d = block(
-            body,
-            section === "appearance" ? "Global appearance" : "Global motion",
-          );
-          d.open = true;
-          overrideFields(
-            d,
-            this.draft[section],
-            {},
-            visualFields.filter(
-              ([k]) => visualKeys.has(k) === (section === "appearance"),
-            ),
-            "global",
-          );
-          button(d, "Reset " + section + " to factory defaults", () => {
-            this.draft[section] = {};
+            bp[k] = v;
+            explain();
             this.dirty();
-            this.render();
-          });
-        }
-        this.drawPreview();
+          },
+          null,
+          null,
+          true,
+        );
       }
-      const bp = block(body, "Screen breakpoints");
-      bp.open = true;
-      field(
-        bp,
-        "Mobile maximum (px)",
-        this.draft.breakpoints.mobileMax,
-        (v) => (this.draft.breakpoints.mobileMax = v),
-      );
-      field(
-        bp,
-        "Tablet maximum (px)",
-        this.draft.breakpoints.tabletMax,
-        (v) => (this.draft.breakpoints.tabletMax = v),
+      explain();
+      groupReset(
+        body,
+        "Restore screen defaults",
+        "All bars will use mobile through 767 px, tablet through 1023 px and desktop above that.",
+        () => (dft.breakpoints = { mobileMax: 767, tabletMax: 1023 }),
       );
     } else {
       el(
@@ -3747,20 +4392,38 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           const parsed = JSON.parse(t.value);
           if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
             throw Error("Settings object required");
+
+          const candidate = migrateSettings(
+            merge ? mergePresetSettings(this.draft, parsed) : parsed,
+          );
+          const { mobileMax, tabletMax } = candidate.breakpoints;
           if (
-            !merge &&
-            !window.confirm(
-              "Replace all current bars and settings" +
-                (persist ? " and save immediately" : " in the draft") +
-                "? Merge is safer if you want to keep existing bars.",
-            )
+            !Number.isInteger(+mobileMax) ||
+            !Number.isInteger(+tabletMax) ||
+            mobileMax < 240 ||
+            mobileMax > 3000 ||
+            +tabletMax <= +mobileMax ||
+            tabletMax > 6000
           )
-            return;
-          if (merge) this.draft = mergePresetSettings(this.draft, parsed);
-          else this.draft = migrateSettings(parsed);
-          this.dirty();
-          this.render();
-          if (persist) await this.save();
+            throw Error("Check the screen limits in this backup.");
+          const title =
+            (merge ? "Merge" : "Restore") + (persist ? " & Save" : " to draft");
+          ask(
+            title,
+            (merge
+              ? "Add missing bars and shared buttons. Existing IDs stay unchanged."
+              : "Replace all bars, shared buttons and defaults. Installed references may stop resolving.") +
+              (persist
+                ? " Save the full result immediately and verify it."
+                : " Only the draft will change."),
+            async () => {
+              this.draft = candidate;
+              this._conditionCache?.clear();
+              changed();
+              if (persist) await this.save();
+            },
+            { danger: !merge },
+          );
         } catch (e) {
           this._status = e.message;
           this.status();
@@ -3825,10 +4488,26 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       this.saveBtn = button(
         footer,
         "Save changes",
-        () => this.save(),
+
+        () =>
+          ask(
+            "Save changes",
+            "Save the entire draft for all bars, shared buttons and defaults. Installed cards will update.",
+            () => this.save(),
+          ),
         "primary",
       );
-      button(footer, "Reload / discard", () => this.reload());
+      promotion?.(footer);
+      button(footer, "Reload / discard", () =>
+        this._dirty
+          ? ask(
+              "Discard changes",
+              "Discard all unsaved edits and reload saved settings.",
+              () => this.reload(),
+              { danger: true },
+            )
+          : this.reload(),
+      );
     } else
       el(
         "p",
@@ -3858,7 +4537,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     )) {
       const title =
         n.tagName === "SELECT"
-          ? this._tab === "global"
+          ? this._tab === "appearance"
             ? "Source screen"
             : "Add shared button"
           : "Configuration JSON or backup file";
@@ -3923,43 +4602,9 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         );
     }, o.hideMs);
   }
-  motionLab({
-    body,
-    field,
-    button,
-    row,
-    el,
-    overrideFields,
-    visualFields,
-    barIds,
-  }) {
-    if (!barIds.length) {
-      el("p", body, "Create a bar before testing motion.");
-      return;
-    }
-    const current = this.draft.bars[this._selected];
-    el(
-      "h3",
-      body,
-      "Editing " +
-        (current.name || this._selected) +
-        " · " +
-        (this._previewScreen || "mobile") +
-        " motion",
-    );
-    const controls = el("div", body, undefined, "fields");
-    field(
-      controls,
-      "Preview screen",
-      this._previewScreen || "mobile",
-      (v) => {
-        this._previewScreen = v;
-        this.render();
-      },
-      ["mobile", "tablet", "desktop"],
-      null,
-      true,
-    );
+
+  motionLab({ body, field, button, el, dock }) {
+    const controls = body.querySelector(".quick");
     field(
       controls,
       "Preview position",
@@ -3974,10 +4619,10 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     el(
       "p",
       body,
-      "Position only affects this simulation. Motion changes below edit this screen’s draft. Inline and always-visible bars remain visible.",
+      "Position only affects this simulation. Motion changes below edit the selected draft scope. Inline and always-visible bars remain visible.",
     );
-    const tools = el("div", body, undefined, "transport");
-    controls.before(tools);
+
+    const tools = el("div", dock, undefined, "transport");
     tools.setAttribute("role", "group");
     tools.setAttribute("aria-label", "Simulation only");
     const symbols = [
@@ -4034,43 +4679,14 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       this.lab?.scroll(simulator.scrollTop - y);
       y = simulator.scrollTop;
     };
-    const bar = this.draft.bars[this._selected],
-      screen = this._previewScreen || "mobile";
-    const local = bar.screens?.[screen] || {};
-    body.dataset.screen = screen;
-    overrideFields(
-      body,
-      local,
-      blend(
-        this.draft.appearance,
-        this.draft.motion,
-        this.draft.screenDefaults[screen],
-        bar,
-      ),
-      visualFields.filter(
-        ([k]) => !visualKeys.has(k) || ["opacity", "hiddenOpacity"].includes(k),
-      ),
-      "screen",
-      () => {
-        (bar.screens ??= {})[screen] = local;
-      },
-    );
-    this.drawPreview();
   }
   drawPreview() {
     if (!this.preview?.isConnected) return;
     this.stopLab();
     const bp = this.draft.breakpoints || {},
       screen = this._previewScreen || "mobile";
-    const w =
-      screen === "mobile"
-        ? 240
-        : screen === "tablet"
-          ? (Number(bp.mobileMax) || 767) + 1
-          : Math.max(
-              (Number(bp.tabletMax) || 1023) + 1,
-              (Number(bp.mobileMax) || 767) + 2,
-            );
+
+    const w = screenWidth(bp, screen);
     const o =
         this._tab === "buttons"
           ? resolve(
@@ -4082,14 +4698,26 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               { bar_id: "library" },
               w,
             )
-          : resolve(this.draft, { bar_id: this._selected }, w),
+          : resolve(
+              this._global
+                ? { ...this.draft, bars: { template: this.draft.configure } }
+                : this.draft,
+              { bar_id: this._global ? "template" : this._selected },
+              w,
+            ),
       dark = isDark(this._hass, this._theme);
     if (
       this._tab === "lab" &&
       this._labPosition &&
       this._labPosition !== "saved"
-    )
+    ) {
       o.position = this._labPosition;
+      o.scrollMode = scopeValues(
+        this.draft,
+        this._global ? this.draft.configure : this.draft.bars[this._selected],
+        screen,
+      ).scrollMode;
+    }
     const box = this.preview;
     box.replaceChildren();
     box.style.cssText =
@@ -4129,6 +4757,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         item(
           col,
           {
+            ...buttonDefaults(o),
             ...b,
             offsetX: 0,
             offsetY: 0,

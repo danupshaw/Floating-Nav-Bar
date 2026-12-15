@@ -355,4 +355,57 @@ assert.equal(Object.keys(original.bars).length, 1);
 assert.throws(() => mergePresetSettings(original, []));
 assert.equal(previewClearance(95, true), 127);
 assert.equal(previewClearance(95, false), 0);
-console.log("77 configuration and visibility assertions passed");
+
+const originalBar = {
+  buttons: ["energy", "energy"],
+  position: "bottom",
+  reserve: 67,
+  buttonOverrides: {
+    energy: { offsetX: 9, hold_action: { action: "more-info" } },
+  },
+  screens: {
+    mobile: {
+      buttons: ["energy", "energy"],
+      buttonOverrides: { energy: { iconSize: 29 } },
+    },
+  },
+};
+const legacyData = {
+  bars: { sample: originalBar },
+  appearance: { opacity: 0.7 },
+  motion: { hideMs: 500 },
+};
+const draft = migrateSettings(legacyData);
+const sample = draft.bars.sample;
+const [one, two] = sample.placements;
+assert.notEqual(one.id, two.id);
+assert.equal(sample.reserveMode, "manual");
+assert.equal(draft.motion.opacity, 0.7);
+assert.equal(draft.motion.hideMs, 500);
+assert.equal(sample.screens.mobile.placements[1].id, two.id);
+assert.equal(sample.exceptions[one.id].offsetX, 9);
+assert.equal(originalBar.placements, undefined);
+assert.equal(JSON.stringify(migrateSettings(draft)), JSON.stringify(draft));
+sample.exceptions[one.id].hold_action.action = "none";
+const read = () => resolve(draft, { bar_id: "sample" }, 390).items;
+assert.equal(read()[1].hold_action.action, "more-info");
+assert.equal(read()[0].iconSize, 29);
+assert.equal(read()[0].hold_action.action, "none");
+assert.equal(
+  resolve(
+    draft,
+    { bar_id: "sample", button_overrides: { energy: { iconSize: 34 } } },
+    390,
+  ).items[1].iconSize,
+  34,
+);
+assert.equal(
+  resolve(draft, { bar_id: "sample", overrides: { reserve: 50 } }).reserveMode,
+  "manual",
+);
+assert.equal(
+  resolve(draft, { bar_id: "sample", overrides: { reserveMode: "none" } })
+    .reserveMode,
+  "none",
+);
+console.log("Configuration, migration and visibility assertions passed");

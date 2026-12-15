@@ -31,3 +31,11 @@ Keep dashboard resolution distinct from factory initialization. Never substitute
 ## Configuration scope
 
 Keep the Button Library independent of bar selection. Edit authoritative library and all-screen global fields directly. Keep local exceptions within bars and their screen scopes. Tests must distinguish preview selection from edit scope and cover copies, references and resets.
+
+## Permanent management center architecture
+
+- Preserve Nav Bars (Configure, Appearance, Motion Lab), Button Library and Backup & Restore. Keep the gear for application-wide viewport definitions. Retain bar selection and preview context across panels.
+- Protect Global Defaults in the selector. Copy Configure into new bars. Inherit Appearance and Motion dynamically. Keep a stable ID for each placement and remap IDs when copying bars. Never edit a shared action through a placement.
+- Edit directly. Determine local ownership by key presence. Use accessible mdi:restore controls and delete keys to resume inheritance. Confirm consequential changes and explain scope. Promotion affects one category and selected screens, preserves existing local exceptions and saves the full draft with conflict and readback checks.
+- Share light and dark schemas, show both color modes and keep Motion Lab controls pinned with the draft preview. Use the installed visibility controller and shared viewport rules. Measure automatic space only for enabled floating bars, once per edge, including while temporarily hidden.
+- Test populated upgrades, duplicate buttons, equal-valued overrides, cancellation, category isolation and real browser layouts before distribution.

@@ -1,8 +1,8 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.2.6**
+**Navigation Management Center · v0.2.7**
 
-v0.2.6 — Find Navigation Bars, Button Library and Backup & Restore in a more compact editor. Search and duplicate shared buttons, edit global defaults directly, choose named colors and test motion for the selected bar. Existing configurations are preserved.
+v0.2.7 — Edit each bar in Configure, Appearance and Motion Lab. Reuse a button with different actions, restore inherited settings and test motion from the pinned preview. Existing bar IDs and dashboard cards stay in place.
 
 [Release notes](RELEASE_NOTES.md) · [Validation](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
@@ -25,7 +25,8 @@ Requires Home Assistant 2026.11+ for Marketplace and Bubble Card (development ta
 
 ## Find your settings
 
-- **Navigation Bars** keeps the selected bar and preview theme available across Configure, Global Defaults and Motion Laboratory. The pin icon moves the preview to the bottom. Open **More** to duplicate or delete a bar.
+- **Nav Bars** keeps the selected bar, screen and preview theme across Configure, Appearance and Motion Lab. Choose **Global Defaults** in the same selector to edit the protected template. The pin moves the preview to the bottom. Open **Manage** in Configure to rename, duplicate or delete an individual bar.
+
 - **Button Library** lets you browse or search reusable shortcuts by label, icon, entity or ID. Edit a button directly. Reset individual appearance values to use default styling. Duplicate creates an independent copy with a new ID, including the original actions, themes, conditions and bindings. Rename keeps the ID. Deletion lists affected bars before removing the shortcut from their layouts.
 - **Backup & Restore** groups export, merge and replacement options separately.
 
@@ -45,11 +46,19 @@ Keep the generated ID and dashboard path together. Renaming the bar preserves it
 
 ## Inheritance and placement
 
-Appearance starts with factory settings, followed by global defaults, global screen defaults, the bar and its screen overrides. Shared button styles and local overrides refine individual shortcuts. Explicit instance overrides win at their supported scope. A specific button setting such as icon size overrides its bar default. Screen choices use viewport width. Global defaults include mobile and tablet breakpoints and a copy control for other screen sizes.
+**Configure** defines the button list, order, spacing, distribution and placement exceptions. Global Defaults supplies a starting arrangement. Changing it leaves existing layouts alone. Reset Configure to copy the current starting arrangement into an existing bar. Duplicating a bar assigns new bar and placement IDs while retaining shared button references and screen overrides.
 
-Edit the all-screen values directly under **Global Defaults**. The bar selector controls the preview here. Choose a screen to set a specific default, or **Use all-screen default** to restore inheritance. Copying settings takes a snapshot. **Review bar overrides** opens the local appearance controls. To adjust only one bar’s use of a shortcut, open **Configure → Individual button placement & appearance**.
+Add the same library button more than once. Open **Individual button placements** to change one occurrence’s tap, hold, double tap, visibility or style. A local action replaces the shared gesture. Resetting the gesture links it to the current parent or shared action again.
 
-Imported bars can explicitly set almost every appearance value. Inspect **Appearance & animation overrides**, then choose **Use shared setting** for one value or **Reset Appearance to Shared Defaults** for this bar and its screens. The latter clears local button styling too. Names, order, actions, entity bindings, visibility, motion, offsets and manual anchors remain. Choose **Reset screen appearance** to limit changes to one screen. Re-enable manual distribution to use saved anchors after a reset. Shared catalog styles remain independent.
+**Appearance** controls position, offsets, visibility, dimensions, borders, button defaults and matching light and dark sections. **Motion Lab** controls scroll behavior, opacity and timing. Both categories inherit dynamically. The order is factory, global, global screen, bar, bar screen, shared button, placement, placement screen and supported instance overrides.
+
+Edit any setting directly. A highlighted restore icon (`mdi:restore`) marks a stored exception, even when its value matches the inherited value. Confirm a reset to remove the exception and follow future changes. Section resets affect the displayed group. **Screen tools** copies or removes one screen’s exceptions in the current category. Category resets cover all screens. Placement styling belongs to Configure.
+
+**Settings for screen** sets the edit scope. On All screens the separate Preview screen changes only the simulation. Use the gear for **Application Settings**. By default Mobile includes 767 CSS pixels, Tablet covers 768–1023 and Desktop starts at 1024. Desktop always starts one pixel above the tablet maximum.
+
+To promote a design, choose the bar and panel, select one screen or All screens, then use the matching **Save … as global default** action. This promotes the effective values for that category and saves the whole draft once, including unrelated pending edits. Existing local exceptions remain. Check the confirmation before proceeding. Changes to global Appearance or Motion affect inheriting bars after save.
+
+**Reserve dashboard space** uses the installed card’s location. Put a top bar before the content and a bottom bar after it. Automatic measures the floating bar and its edge offset, including the bottom safe area. Manual keeps a fixed pixel amount. None allows overlap. Bars on the same edge share the largest reservation. Temporary hiding keeps that space. Disabled and inline bars add none. Legacy numeric reservations retain their manual amount.
 
 - Fixed width is capped by available space. Full width uses the available row. Content width shrinks to fit up to the maximum. Alignment becomes visible when spare space remains. Inline bars use their card width.
 - Zero height follows button size. Allow space for buttons, padding and borders when setting an explicit height. Reserve dashboard space separately for floating bars. Use independent edges for a top-only border. Blur is easiest to see over detailed content with a translucent background.
@@ -63,17 +72,17 @@ New entity selections bind to registry IDs. Missing bindings disable dependent c
 
 The sticky preview can float at the bottom. Switch between Home Assistant, light and dark previews without changing the dashboard theme. The catalog shows inactive, active and unavailable examples without running actions. Use the bar preview for local overrides and spacing. Preview size is constrained by the editor.
 
-Choose **Named** to browse Home Assistant’s theme colors with swatches, or **Spectrum** to select a color visually or enter hex. A named selection saves the current RGB value so a later theme change leaves the chosen color intact. In a navigation gesture, search the bounded destination list, use arrows and Enter to select, or Escape to dismiss. Custom paths are still available.
+Choose **Named colors** to browse Home Assistant’s theme colors with swatches, or **Color spectrum** to select a color visually or enter hex. A named selection saves the current RGB value so a later theme change leaves the chosen color intact. In a navigation gesture, search the bounded destination list, use arrows and Enter to select, or Escape to dismiss. Custom paths are still available.
 
-The editor uses Home Assistant’s ha-selector with color_rgb, ui_color, icon, entity, ui_action and navigation where available. When the named selector is unavailable, a compact swatch list uses available theme variables and basic browser colors. The action editor supplies its own navigation picker. Clients that have not loaded these components can use browser color and text inputs, entity suggestions, service and action controls and discovered paths. Visual icon browsing and custom collections depend on the native picker. Existing advanced actions remain available as JSON.
+Confirmations use Home Assistant’s ha-dialog when registered and a browser modal otherwise. The editor uses Home Assistant’s ha-selector with color_rgb, ui_color, icon, entity, ui_action and navigation where available. When the named selector is unavailable, a compact swatch list uses available theme variables and basic browser colors. The action editor supplies its own navigation picker. Clients that have not loaded these components can use browser color and text inputs, entity suggestions, service and action controls and discovered paths. Visual icon browsing and custom collections depend on the native picker. Existing advanced actions remain available as JSON.
 
-## Motion Laboratory
+## Motion Lab
 
-Select a bar and screen. Preview position is temporary. Motion edits change that screen’s draft. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
+Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. The transport stays with the preview while you scroll. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
 
 ## Backup and restore
 
-Download or copy the current draft before changing it. Load a JSON file or paste its contents. **Merge into draft** adds missing IDs and keeps existing entries. **Restore to draft** replaces the configuration after confirmation. Save changes explicitly, or use **Merge & Save** or **Restore & Save** in the management center to write immediately with readback verification. When using the dashboard card editor, use its own Save button. Keep personal backups private.
+The editor prepares older layouts in memory and assigns persistent placement IDs on save. Download or copy the current draft before changing it. Confirm creation, duplication, renaming, deletion, resets, imports, saves and discards. Cancel keeps the draft intact. Load a JSON file or paste its contents. **Merge into draft** adds missing IDs and keeps existing entries. **Restore to draft** replaces the configuration after confirmation. Save changes explicitly, or use **Merge & Save** or **Restore & Save** in the management center to write immediately with readback verification. When using the dashboard card editor, use its own Save button. Keep personal backups private.
 
 ## Troubleshooting
 
@@ -83,7 +92,7 @@ If the card cannot resolve a bar, read its diagnostic, check the saved source pa
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.6 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.7 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## License and credits
 
