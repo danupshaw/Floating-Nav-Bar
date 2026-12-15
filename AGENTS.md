@@ -43,3 +43,10 @@ Publish the approved portable visual and motion values only. Keep original dashb
 Encrypt durable dashboard recovery snapshots before saving them. Require a secure browser context and use native authentication and dashboard APIs. Verify the backup, target identity and original configuration before writing. Reconcile interrupted operations against readback. Keep unresolved and manually protected copies. Confirm acceptance after the user reviews rendering.
 
 Indent child sections and start new item editors collapsed. Keep search inside its selector. Use compact menus for secondary actions. Use user-facing terminology for motion and state. Preserve editing context and unsaved drafts through foregrounding and reconnection. Use confirmations for consequential changes.
+
+## Project-specific requirements and source documents
+
+Read these local documents alongside the central standards before starting relevant work. Retain approved project design and architecture; distinguish shipped behavior, approved scope, historical evidence and unapproved roadmap proposals. Where older notes conflict with newer approved decisions, follow the latest approved decision; resolve genuine conflicts with the owner. Do not replace project-specific requirements with generic design defaults.
+
+- [README.md](README.md) defines the approved Original Collection appearance and motion, installation/recovery behavior, configuration scope, previews and inheritance. Preserve the approved original mobile and inline desktop/tablet designs and motion values; distinguish the current shipped settings from proposed changes.
+- Read [DEVELOPMENT.md](DEVELOPMENT.md) for schema/placement stability, tested scrolling, recovery, actual validation limitations and release restrictions, [ROADMAP.md](ROADMAP.md) for milestone status and approved scope, and [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md) for regressions and current behavior.
