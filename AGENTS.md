@@ -1,20 +1,14 @@
-# Home Assistant release requirements
+# Mandatory shared development standards
 
-Apply this checklist to every update distributed to users, including hotfixes. Record the results in the release issue, pull request or GitHub Release notes.
+The authoritative source is [Upshaw HA Design and Development Standards](https://github.com/danupshaw/Upshaw-HA-design-and-development-standards).
 
-1. Choose one release number (X.Y.Z). Synchronize the integration manifest, dashboard version shown to users, distribution metadata, and bundled assets wherever the project declares a version. Check the built package as well as the source. Keep storage schema versions independent of release numbers.
-2. Before publishing, upgrade a populated test installation in place from the previous distributed version. When moving from commit-based Marketplace installs to numbered releases, also test that upgrade path. Record the starting version, representative settings and history, then compare after the update and restart. Preserve configuration entries, entity identities, user selections, and recorded history. For battery history, verify older readings and maintenance records remain accessible and new records continue under the same device. Apply each check to the features the project provides. Resolve data loss before publication.
-3. Tag the tested commit with its release number (normally vX.Y.Z) and publish a GitHub Release for that tag. Verify the published tag resolves to the tested commit and any attached installable files match the tested build. Publish regular numbered releases, including during development. Use a prerelease only when explicitly requested. Issue corrections under a new version.
-4. For Marketplace projects, refresh repository information in a test Home Assistant instance. Check that the available update displays the actual release number, install through Marketplace, and verify the installed number against the integration and dashboard wherever present. Record the displayed values and the upgrade outcome. A commit hash, stale number or missing update keeps Marketplace verification open.
-5. Report any pending live checks explicitly. Mark the update verified only after the applicable checks pass. For projects distributed outside Marketplace, record the distribution channel and verify its installed version.
+Before any design, development, testing, maintenance or release work, retrieve the current default-branch README, AGENTS.md and all applicable standards from that repository using authenticated access if necessary. Record the exact reviewed commit and declared version in the development handoff or release record. Apply mandatory and relevant conditional requirements; document departures from recommendations. Do not maintain duplicate copies of shared standards here. Project-specific instructions supplement the master standards; only explicitly owner-approved exceptions override them. Disclose conflicts or inability to retrieve the standards; do not assume compliance or publish unverified work. Updating the master does not automatically modify this application.
+
+## Retained project-specific instructions
 
 ## Marketplace release channel
 
 For ordinary Marketplace updates, publish a numbered, non-draft GitHub Release on the standard channel with the tested JavaScript attached. A prerelease alone cannot fulfill a standard-channel update request. Verify the eligible release list and the update entity separately from the GitHub release list.
-
-## Marketplace update notes
-
-For every Marketplace release, including hotfixes, put a short, user-facing summary in the GitHub Release body and the same text near the top of the README in the tagged commit. Include the release number and concrete changes. Lead with any required user action or breaking change. Before installing on the upgrade test instance, open **Settings → Updates**, select the pending project update, and verify that its dialog displays the expected version and summary. Record the result with the other release checks. If the dialog cannot be inspected, record that verification as pending.
 
 ## Installation-independent identity acceptance criterion
 
