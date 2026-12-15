@@ -7,7 +7,7 @@
 - Preserve existing installation and release mechanisms. Manual testing may still be required; unfinished work may remain untested without generating recurring emails.
 - Do not add automatic validation workflows merely to implement this policy; this repository currently has no workflow directory on its default branch.
 
-## Reproduce the 0.2.7 checks
+## Reproduce the 0.3.0 checks
 
 Run from the repository root with the previous commit available in Git history. The distributable is floating-nav-bar.js in the root, as named by hacs.json. Storage schema 2 is independent of the release number.
 
@@ -18,7 +18,7 @@ node tests/resolver.test.mjs
 BUBBLE_JS=/path/to/Bubble-Card/dist/bubble-card.js CHROMIUM=/path/to/chromium python tests/browser.py
 ```
 
-The Chromium run used Bubble Card v3.4.3, synthetic storage and registry data, stubbed Lovelace WebSocket requests, and a selector event double. The test loads 494bb07 (v0.2.6) or the specified PREVIOUS_REF, persists populated settings, then loads the new resource at the same origin. It checks copied YAML, simultaneous bars, rename, binding and conditional display, failure diagnostics, real Bubble Card DOM dimensions, mixed borders, blur, placement, viewport changes, pinned clearance, action and disclosure continuity, motion, nested scroll, reduced motion, cleanup, merge, replacement and failed readback. Tested CSS viewport sizes included 320×660, 390×844, 844×390, 820×1180 and 1280×720.
+The Chromium run used Bubble Card v3.4.3, synthetic storage and registry data, stubbed Lovelace WebSocket requests, and a selector event double. The test loads 3b5594d (v0.2.7) or the specified PREVIOUS_REF, persists populated settings, then loads the new resource at the same origin. It checks copied YAML, simultaneous bars, rename, binding and conditional display, failure diagnostics, real Bubble Card DOM dimensions, mixed borders, blur, placement, viewport changes, pinned clearance, action and disclosure continuity, motion, nested scroll, reduced motion, cleanup, merge, replacement and failed readback. Tested CSS viewport sizes included 320×660, 390×844, 844×390, 820×1180 and 1280×720.
 
 The previous bottom group could have zero height with absolute children. Constrain the bottom container, alignment lane and group as a unit. Keep generated CSS numeric or validated. Recreate changed Bubble Card configurations to prevent stale actions. Preserve the child on unchanged signatures. Verify against the real dependency when updating it.
 
@@ -37,3 +37,9 @@ Keep schema 2. The ordered buttons array remains readable. A parallel placements
 The release passed syntax checks, 91 resolver, migration and visibility assertions, and Chromium interaction checks with Bubble Card 3.4.3. The populated upgrades from 494bb07 and 0801482 retained the stored baseline across reload, saved references, order, conditional bindings, placement offsets and existing styling. Verified independent repeated gestures and resets, duplication, cancellation, category promotion, equal-valued exceptions, viewport validation, theme geometry and sticky transport clearance. Measured fixed card boxes, including automatic, manual, none, inline, disabled, repeated and scroll-hidden cases.
 
 The browser tests use simulated HA data and storage, registered selector and dialog doubles, and browser fallbacks. They exercise the real JavaScript and Bubble Card DOM. They do not establish physical device behavior, live HA dialog appearance, actual dashboard placement or a Marketplace install. Verify those separately. No backend history or database migration applies.
+
+## 0.3.0 verification
+
+Cross-checked the repeating top and bottom styling across five archived source configurations. The registered scroll watcher supplied the per-event threshold and idle timer. Archived CSS supplied transition duration, colors, dimensions and edge rules. Use the README portability notes for the intended adaptations. Never commit the source archives or watcher.
+
+113 Node assertions and Chromium tests cover the populated upgrade, factory initialization, breakpoint boundary, no overlap at 320 and 390 px, preview isolation, cancellation, category application and restoration, scroll threshold, delayed return, draft recovery, blocked backup, conflict, installation, replacement, removal, acceptance and undo. The management tests use simulated WebSocket storage and real Bubble Card 3.4.3. They cannot establish live server storage permissions, device behavior or upgrade completion. Confirm those on a test installation before relying on recovery.

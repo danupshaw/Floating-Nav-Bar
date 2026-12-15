@@ -1,2 +1,2 @@
 type: custom:floating-nav-settings
-settings: {}
+settings: {starter: original}

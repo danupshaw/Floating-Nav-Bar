@@ -409,3 +409,30 @@ assert.equal(
   "none",
 );
 console.log("Configuration, migration and visibility assertions passed");
+
+const starter={starter:"original"};
+const originalTop=resolve(starter,{bar_id:"top"},390);
+const originalBottom=resolve(starter,{bar_id:"bottom"},390);
+assert.equal(originalTop.backgroundOpacity,.875);
+assert.equal(originalTop.darkBackgroundOpacity,.875);
+assert.equal(originalTop.darkBackground,"#000000");
+assert.equal(originalTop.borderBottom,1);
+assert.equal(originalTop.borderTop,0);
+assert.equal(originalTop.radiusTL,0);
+assert.equal(originalTop.offset,56);
+assert.equal(originalBottom.backgroundOpacity,.925);
+assert.equal(originalBottom.darkBackgroundOpacity,.925);
+assert.equal(originalBottom.radiusBR,0);
+assert.equal(originalBottom.radiusTL,25);
+assert.equal(originalBottom.borderTop,1);
+assert.equal(originalBottom.hideMs,1000);
+assert.equal(originalBottom.showMs,1000);
+assert.equal(originalBottom.idleMs,1500);
+assert.equal(originalBottom.slidePx,0);
+assert.equal(originalBottom.scrollThreshold,8.5);
+assert.equal(originalBottom.easing,"ease-in-out");
+assert.equal(resolve(starter,{bar_id:"bottom"},768).position,"inline");
+assert.equal(resolve({},{bar_id:"bottom"},390).hideMs,250);
+assert.ok(!/entity|registry|dashboardId|credential/i.test(JSON.stringify(migrateSettings(starter))));
+assert.equal(resolve(migrateSettings(starter),{bar_id:"top"},390).items.length,7);
+console.log("Original Collection checks passed");

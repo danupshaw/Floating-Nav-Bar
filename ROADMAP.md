@@ -1,5 +1,9 @@
 # Roadmap
 
+## 0.3.0 — Original Collection
+
+Verify live recovery permissions, native selectors, app suspension and the new presets on physical phones and tablets. Check the Marketplace update summary and upgrade in place.
+
 ## 0.2.7 — Responsive editing
 
 Check the native dialog and selector menus, automatic reservation in multi-column dashboards and safe areas in the Companion App. Verify the Marketplace update summary, installed version and existing bars on a live client.

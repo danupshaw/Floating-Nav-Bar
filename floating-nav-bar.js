@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.2.7 — Navigation Management Center */
-const VERSION = "0.2.7";
+/* Floating Nav Bar 0.3.0 — Navigation Management Center */
+const VERSION = "0.3.0";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -81,8 +81,130 @@ const DEFAULTS = {
   },
 };
 
+// Public design values only. No dashboard data is imported into this resource.
+function originalDesign(key, screen) {
+  if (key === "motion")
+    return {
+      scrollMode: "idle",
+      opacity: 1,
+      hiddenOpacity: 0,
+      hideMs: 1000,
+      showMs: 1000,
+      idleMs: 1500,
+      slidePx: 0,
+      slideDirection: "auto",
+      easing: "ease-in-out",
+      scrollThreshold: 8.5,
+      thresholdMode: "event",
+    };
+  const top = key === "top",
+    inline = screen === "tablet" || screen === "desktop";
+  const alpha = inline ? 0 : top ? 0.875 : 0.925;
+  const border = top ? "#d3d3d3" : "#808080";
+  return {
+    position: inline ? "inline" : key,
+    offset: !inline && top ? 56 : 0,
+    reserveMode: !inline && top ? "manual" : "none",
+    reserve: !inline && top ? 50 : 0,
+    align: "center",
+    widthMode: "fixed",
+    width: 510,
+    height: top ? 47 : 65,
+    edgeMargin: top ? 2 : 0,
+    xOffset: 0,
+    padding: 0,
+    blur: 0,
+    gap: top ? 12 : 20,
+    background: "#ffffff",
+    darkBackground: "#000000",
+    backgroundOpacity: alpha,
+    darkBackgroundOpacity: alpha,
+    borderColor: border,
+    darkBorderColor: border,
+    borderWidth: 0,
+    borderTop: !inline && !top ? 1 : 0,
+    borderBottom: !inline && top ? 1 : 0,
+    radius: 0,
+    radiusTL: top || inline ? 0 : 25,
+    radiusTR: top || inline ? 0 : 25,
+    iconSize: 24,
+    buttonHeight: 40,
+    buttonPadding: 0,
+    buttonBackground: false,
+    showLabels: false,
+    buttonWidth: top ? 40 : 70,
+    activeColor: top ? "#5f9ea0" : "#ffd700",
+  };
+}
+function originalStarter() {
+  const buttons = {};
+  for (const [id, name, icon] of [
+    ["lights", "Lights", "lightbulb"],
+    ["climate", "Climate", "thermostat"],
+    ["media", "Media", "play-circle"],
+    ["security", "Security", "shield-home"],
+    ["favorites", "Favorites", "star"],
+    ["scenes", "Scenes", "palette"],
+  ]) {
+    buttons[id] = { name, icon: "mdi:" + icon, tap_action: { action: "none" } };
+  }
+  for (const name of ["lights", "security", "climate"])
+    buttons[name].show_background = true;
+  const profiles = {};
+  for (const key of ["top", "bottom"]) {
+    const order =
+      key === "top"
+        ? [
+            "overview",
+            "lights",
+            "security",
+            "climate",
+            "media",
+            "energy",
+            "settings",
+          ]
+        : ["overview", "settings", "favorites", "scenes"];
+    const screens = {};
+    for (const screen of ["tablet", "desktop"])
+      screens[screen] = {
+        position: "inline",
+        offset: 0,
+        reserveMode: "none",
+        backgroundOpacity: 0,
+        darkBackgroundOpacity: 0,
+        borderTop: 0,
+        borderBottom: 0,
+        radiusTL: 0,
+        radiusTR: 0,
+      };
+    profiles[key] = { ...originalDesign(key), buttons: order, screens };
+    profiles["desktop_" + key] = {
+      ...originalDesign(key, "desktop"),
+      buttons: order,
+      scrollMode: "always",
+    };
+  }
+  return {
+    profiles,
+    buttons,
+    motion: originalDesign("motion"),
+    appearance: originalDesign("bottom"),
+    configure: {
+      buttons: profiles.bottom.buttons,
+      screens: { tablet: {}, desktop: {} },
+    },
+    screenDefaults: {
+      tablet: profiles.bottom.screens.tablet,
+      desktop: profiles.bottom.screens.desktop,
+    },
+  };
+}
 function migrateSettings(input = {}, editing = true) {
-  const out = JSON.parse(JSON.stringify(input || {}));
+  const fresh =
+    input?.starter === "original" && Object.keys(input).length === 1;
+  const out = JSON.parse(
+    JSON.stringify(fresh ? originalStarter() : input || {}),
+  );
   out.schemaVersion = 2;
   if (!out.bars) {
     out.bars = {};
@@ -368,6 +490,7 @@ class VisibilityController {
       mode: blocked ? "always" : scrollMode(o),
       delay: o.idleMs ?? 1500,
       threshold: o.scrollThreshold ?? 0,
+      perEvent: o.thresholdMode === "event",
     };
     if (JSON.stringify(next) !== JSON.stringify(this.options)) {
       this.options = next;
@@ -383,7 +506,13 @@ class VisibilityController {
       this.direction = direction;
     }
     this.distance += Math.abs(delta);
-    if (this.distance < threshold && !this.hidden) return;
+    if (
+      !this.hidden &&
+      (this.options.perEvent
+        ? Math.abs(delta) <= threshold
+        : this.distance < threshold)
+    )
+      return;
     if (mode === "direction") {
       if (direction > 0) {
         this.cancel();
@@ -551,6 +680,7 @@ function resolve(settings = {}, config = {}, width = 1024) {
     ].includes(x.distribution)
   )
     x.distribution = "space-evenly";
+
   n("blur", 0, 40, 0);
   n("scrollThreshold", 0, 100, 0);
   if (!["left", "center", "right"].includes(x.align)) x.align = "center";
@@ -590,6 +720,20 @@ function resolve(settings = {}, config = {}, width = 1024) {
           ? b.anchorPercent
           : (100 * (i + 0.5)) / a.length,
     }));
+  if (x.buttonWidth > 0 && x.items.length > 1) {
+    const available =
+      Math.min(width - 2 * x.edgeMargin, x.width) -
+      2 * x.padding -
+      x.borderLeft -
+      x.borderRight;
+    x.gap = Math.min(
+      x.gap,
+      Math.max(
+        0,
+        Math.floor((available - 36 * x.items.length) / (x.items.length - 1)),
+      ),
+    );
+  }
   return x;
 }
 function safeButton(b, states, opts, i) {
@@ -729,6 +873,131 @@ const dashboardRequest = (path, type = "lovelace/config") => ({
   type,
   ...(path === "lovelace" ? {} : { url_path: path }),
 });
+// Keep recovery snapshots off the shared settings dashboard.
+const vaultPath = "floating-nav-recovery";
+const sameConfig = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+async function dashboardHistory(hass, create = false) {
+  if (!hass.user?.is_admin) throw Error("Administrator access required.");
+  const rows = await hass.callWS({ type: "lovelace/dashboards/list" });
+  let vault = rows.find((row) => row.url_path === vaultPath);
+  const targets = rows.filter(
+    (row) => row.mode === "storage" && row.url_path !== vaultPath,
+  );
+  const read = (path) =>
+    hass.callWS({ ...dashboardRequest(path), force: true });
+  const save = async (path, config) => {
+    await hass.callWS({
+      ...dashboardRequest(path, "lovelace/config/save"),
+      config,
+    });
+    if (!sameConfig(await read(path), config))
+      throw Error(
+        "Dashboard readback mismatch. Review recovery before continuing.",
+      );
+  };
+  const initial = {
+    views: [{ title: "Floating Nav Bar recovery", cards: [] }],
+    floatingNavHistory: [],
+  };
+  if (!vault && create) {
+    vault = await hass.callWS({
+      type: "lovelace/dashboards/create",
+      url_path: vaultPath,
+      mode: "storage",
+      require_admin: true,
+      show_in_sidebar: false,
+      title: "Floating Nav Bar recovery",
+    });
+    if (
+      vault.require_admin !== true ||
+      vault.url_path !== vaultPath ||
+      vault.mode !== "storage"
+    )
+      throw Error("Private recovery storage could not be verified.");
+    await save(vaultPath, initial);
+  }
+  if (vault && (vault.require_admin !== true || vault.mode !== "storage"))
+    throw Error("Recovery requires a dedicated administrator-only dashboard.");
+  const original = vault ? await read(vaultPath) : initial;
+  if (!Array.isArray(original.floatingNavHistory))
+    throw Error("Recovery path already in use. No changes made.");
+  const records = clone(original.floatingNavHistory);
+  async function commit() {
+    if (!vault || !sameConfig(original, await read(vaultPath)))
+      throw Error("Recovery history changed. Inspect again.");
+    await save(vaultPath, { ...original, floatingNavHistory: records });
+  }
+  return { targets, records, commit, read, save };
+}
+async function changeDashboard(
+  hass,
+  target,
+  before,
+  after,
+  description,
+  undoId,
+) {
+  const history = await dashboardHistory(hass, true);
+  const path = target.url_path;
+  if (
+    !history.targets.some((t) => t.id === target.id && t.url_path === path) ||
+    !sameConfig(await history.read(path), before)
+  )
+    throw Error("Dashboard changed. Inspect again.");
+  if (
+    sameConfig(before, after) ||
+    !Array.isArray(before.views) ||
+    !Array.isArray(after.views)
+  )
+    throw Error("No valid dashboard changes.");
+  const record = {
+    id: newId(),
+    target: { id: target.id, url_path: path, title: target.title || path },
+    description,
+    date: new Date().toISOString(),
+    before,
+    after,
+    status: "pending",
+    undoId: undoId || null,
+  };
+  history.records.unshift(record);
+  await history.commit();
+  const check = await dashboardHistory(hass);
+  if (
+    !check.targets.some((t) => t.id === target.id && t.url_path === path) ||
+    !sameConfig(check.records[0], record) ||
+    !sameConfig(await check.read(path), before)
+  )
+    throw Error("Backup or dashboard changed. Target left unchanged.");
+  await check.save(path, after);
+}
+async function acceptDashboard(hass, id) {
+  const history = await dashboardHistory(hass),
+    record = history.records.find((r) => r.id === id);
+  if (
+    !record ||
+    !history.targets.some(
+      (t) => t.id === record.target.id && t.url_path === record.target.url_path,
+    ) ||
+    !sameConfig(await history.read(record.target.url_path), record.after)
+  )
+    throw Error("Current dashboard differs from the recorded result.");
+  record.status = "accepted";
+  const undone = history.records.find((r) => r.id === record.undoId);
+  if (undone) undone.status = "restored";
+  let count = 0;
+  for (let i = 0; i < history.records.length; i++) {
+    const row = history.records[i];
+    if (
+      row.target.id === record.target.id &&
+      row.status !== "pending" &&
+      ++count > 5
+    )
+      history.records.splice(i--, 1);
+  }
+  await history.commit();
+}
+
 function settingsStore(path) {
   if (registry.has(path)) return registry.get(path);
   let hass,
@@ -1104,7 +1373,7 @@ function buttonStyle(b, o, dark, state, sel, states = {}) {
       ? "0 1 auto"
       : weight + " 1 0px";
   return `${sel}{${placementCSS(b, manual)}box-sizing:border-box!important;display:flex;align-items:center;justify-content:center;
- width:${manual ? Math.max(32, height * weight) + "px" : "auto"}!important;min-width:${manual ? 32 : Math.min(36, height)}px!important;max-width:none!important;flex:${flex}!important;height:${height}px!important;min-height:0!important;
+ width:${manual ? Math.max(32, height * weight) + "px" : o.buttonWidth > 0 ? clamp(o.buttonWidth, 28, 180, 40) + "px" : "auto"}!important;min-width:${manual ? 32 : Math.min(36, height)}px!important;max-width:none!important;flex:${flex}!important;height:${height}px!important;min-height:0!important;
  padding:0 ${clamp(b.buttonPadding, 0, 30, o.buttonPadding)}px!important;
  background:${bg}!important;color:${icon}!important;opacity:${state === "unavailable" ? 0.5 : 1}!important;
  border:${clamp(b.outlineWidth, 0, 12, 0)}px solid ${normalizeColor(theme("outlineColor"), icon)}!important;border-radius:${clamp(b.buttonRadius, 0, 100, 50)}px!important}
@@ -1409,6 +1678,7 @@ const motionKeys = [
   "opacity",
   "hiddenOpacity",
   "scrollThreshold",
+  "thresholdMode",
   "hideOnScroll",
   ...FIELD_GROUPS.motion.map(([k]) => k),
 ];
@@ -1432,6 +1702,7 @@ const visualKeys = [
       ...edges,
       ...corners,
       "widthMode",
+      "buttonWidth",
       "height",
       "edgeMargin",
       "buttonPadding",
@@ -1531,7 +1802,35 @@ function promote(d, b, category, screen) {
           delete next[k];
   });
 }
+function applyOriginal(draft, id, key, screen) {
+  const motion = key === "motion",
+    category = motion ? "motion" : "appearance";
+  const target = id == null ? draft[category] : draft.bars[id];
+  const layers = id == null ? draft.screenDefaults : (target.screens ??= {});
+  const keys = motion ? motionKeys : visualKeys.filter((k) => k !== "visible");
+  if (!screen) replaceKeys(target, originalDesign(key), keys);
+  for (const size of screens) {
+    if (screen && screen !== size) continue;
+    const values = originalDesign(key, size),
+      base = originalDesign(key);
+    if (!screen)
+      for (const k of keys) if (values[k] === base[k]) delete values[k];
+    replaceKeys((layers[size] ??= {}), values, keys);
+  }
+}
 const help = [
+  [
+    /Scroll measurement/,
+    "Original Motion hides when a single scroll event exceeds the threshold. Accumulated movement adds small steps in one direction.",
+  ],
+  [
+    /Collection design/,
+    "Preview changes only the sample. Apply or restore replaces the selected category in your draft. Save changes to update installed bars.",
+  ],
+  [
+    /Highlight button when/,
+    "Choose the entity state that activates the highlight and optional rotation. This does not hide the button or perform an action.",
+  ],
   [
     /Source screen/,
     "Copy the selected category’s exceptions to the current screen. The copy can then be edited independently.",
@@ -2021,6 +2320,11 @@ class FloatingNavSettings extends HTMLElement {
   setConfig(c) {
     this.config = clone(c);
     if (!this._dirty) {
+      if (
+        this.draft &&
+        JSON.stringify(this.baseline) === JSON.stringify(c.settings || {})
+      )
+        return;
       this.baseline = clone(c.settings || {});
       this.draft = migrateSettings(this.baseline);
       this._conditionCache?.clear();
@@ -2047,7 +2351,13 @@ class FloatingNavSettings extends HTMLElement {
   }
   connectedCallback() {
     this.fitSection();
-    if (this.config) this.render();
+    this._snapshot = () => this.rememberSession();
+    window.addEventListener("pagehide", this._snapshot);
+    document.addEventListener("visibilitychange", this._snapshot);
+    if (this.config) {
+      if (this._positions) this._resumed = false;
+      this.render();
+    }
     if (!customElements.get("ha-selector") && !this._loadingSelectors) {
       this._loadingSelectors = true;
       Promise.resolve()
@@ -2111,6 +2421,9 @@ class FloatingNavSettings extends HTMLElement {
     }
   }
   disconnectedCallback() {
+    this.rememberSession();
+    window.removeEventListener("pagehide", this._snapshot);
+    document.removeEventListener("visibilitychange", this._snapshot);
     for (const popup of this.shadowRoot.querySelectorAll(
       ".popup:not([hidden])",
     ))
@@ -2121,6 +2434,96 @@ class FloatingNavSettings extends HTMLElement {
     this.stopLab();
     this._previewObserver?.disconnect();
     this._previewObserver = null;
+  }
+  sessionKey() {
+    if (this.editorMode || !this._hass?.user?.id || !this.baseline) return null;
+    return (this._sessionKey ??=
+      "floating-nav:editor:" + this._hass.user.id + ":" + this.path);
+  }
+  rememberSession() {
+    const key = this.sessionKey();
+    if (!key || !this.draft || this._binding) return;
+    const sections = new Map(this._sectionStates);
+    sections.set(
+      this._renderedScope,
+      new Map(
+        [...this.shadowRoot.querySelectorAll("details[data-section-key]")].map(
+          (node) => [node.dataset.sectionKey, node.open],
+        ),
+      ),
+    );
+    const positions = [];
+    for (let n = this.parentNode; n; n = n.parentNode || n.host)
+      if (n instanceof HTMLElement) positions.push(n.scrollTop);
+    if (positions.length) this._positions = positions;
+    const ui = {};
+    for (const prop of [
+      "_tab",
+      "_barPage",
+      "_selected",
+      "_button",
+      "_global",
+      "_screen",
+      "_previewScreen",
+      "_theme",
+      "_named",
+      "_pinned",
+    ])
+      ui[prop] = this[prop];
+    try {
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          baseline: this.baseline,
+          draft: this._dirty ? this.draft : null,
+          ui,
+          positions: this._positions,
+          sections: [...sections].map(([k, v]) => [k, [...v]]),
+        }),
+      );
+    } catch {}
+  }
+  resumeSession() {
+    const key = this.sessionKey();
+    if (!key || this._resumed) return;
+    this._resumed = true;
+    try {
+      const state = JSON.parse(sessionStorage.getItem(key));
+      if (!state) return;
+      if (state.draft) {
+        this.draft = state.draft;
+        this._dirty = true;
+        this._status = sameConfig(state.baseline, this.baseline)
+          ? "Recovered unsaved draft"
+          : "Saved settings changed. Export the recovered draft before reloading.";
+        this.baseline = state.baseline;
+      }
+      for (const prop of [
+        "_tab",
+        "_barPage",
+        "_selected",
+        "_button",
+        "_global",
+        "_screen",
+        "_previewScreen",
+        "_theme",
+        "_named",
+        "_pinned",
+      ])
+        this[prop] = state.ui[prop];
+      this._sectionStates = new Map(
+        state.sections.map(([k, v]) => [k, new Map(v)]),
+      );
+      this._renderedScope = undefined;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          let i = 0;
+          for (let n = this.parentNode; n; n = n.parentNode || n.host)
+            if (n instanceof HTMLElement)
+              n.scrollTop = state.positions?.[i++] ?? 0;
+        }),
+      );
+    } catch {}
   }
   get path() {
     return (
@@ -2140,12 +2543,16 @@ class FloatingNavSettings extends HTMLElement {
     return { columns: "full", rows: "auto", min_columns: 6, min_rows: 3 };
   }
   static getStubConfig() {
-    return { settings: {} };
+    return { settings: { starter: "original" } };
   }
   static getConfigElement() {
     return document.createElement("floating-nav-settings-editor");
   }
   dirty() {
+    if (this._tryOriginal) {
+      this._tryOriginal = null;
+      if (this._endSample) this._endSample.textContent = "Preview";
+    }
     this._dirty = true;
     this._status = "Unsaved changes";
     this.status();
@@ -2200,6 +2607,7 @@ class FloatingNavSettings extends HTMLElement {
       this._status = this._dirty
         ? "Saved previous changes; newer edits unsaved"
         : "Saved and verified";
+      this.rememberSession();
       registry.get(path)?.refresh();
     } catch (e) {
       this._status = "Save failed: " + (e.message || e);
@@ -2219,6 +2627,7 @@ class FloatingNavSettings extends HTMLElement {
       this.config.settings = clone(this.baseline);
       this._dirty = false;
       this._status = "Reloaded saved settings";
+      this.rememberSession();
       this.render();
     } catch (e) {
       this._status = "Reload failed: " + (e.message || e);
@@ -2227,6 +2636,8 @@ class FloatingNavSettings extends HTMLElement {
   }
   render() {
     if (!this.draft) return;
+    this.resumeSession();
+    this._tryOriginal = null;
     this.stopLab();
     this.preview = null;
     this.copyButton = null;
@@ -2799,46 +3210,51 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       return i;
     };
     const choice = (k) =>
-      k === "reserveMode"
+      k === "thresholdMode"
         ? [
-            ["auto", "Automatic"],
-            ["manual", "Manual"],
-            ["none", "None"],
+            ["distance", "Accumulated movement"],
+            ["event", "Single scroll event"],
           ]
-        : k === "slideDirection"
-          ? ["auto", "up", "down"]
-          : k === "align"
-            ? ["left", "center", "right"]
-            : k === "easing"
-              ? ["linear", "ease", "ease-in", "ease-out", "ease-in-out"]
-              : k === "position"
-                ? ["top", "bottom", "inline"]
-                : k === "widthMode"
-                  ? ["fixed", "full", "content"]
-                  : k === "distribution"
-                    ? [
-                        "start",
-                        "center",
-                        "end",
-                        "space-evenly",
-                        "space-between",
-                        "space-around",
-                        ["manual", "Manual percentage placement"],
-                      ]
-                    : k === "scrollMode"
+        : k === "reserveMode"
+          ? [
+              ["auto", "Automatic"],
+              ["manual", "Manual"],
+              ["none", "None"],
+            ]
+          : k === "slideDirection"
+            ? ["auto", "up", "down"]
+            : k === "align"
+              ? ["left", "center", "right"]
+              : k === "easing"
+                ? ["linear", "ease", "ease-in", "ease-out", "ease-in-out"]
+                : k === "position"
+                  ? ["top", "bottom", "inline"]
+                  : k === "widthMode"
+                    ? ["fixed", "full", "content"]
+                    : k === "distribution"
                       ? [
-                          ["always", "Always visible"],
-                          ["idle", "Hide while scrolling"],
-                          ["direction", "Hide down, show up"],
+                          "start",
+                          "center",
+                          "end",
+                          "space-evenly",
+                          "space-between",
+                          "space-around",
+                          ["manual", "Manual percentage placement"],
                         ]
-                      : undefined;
+                      : k === "scrollMode"
+                        ? [
+                            ["always", "Always visible"],
+                            ["idle", "Hide while scrolling"],
+                            ["direction", "Hide down, show up"],
+                          ]
+                        : undefined;
     const range = (k) =>
       k === "buttonWeight"
         ? [0.2, 8, 0.1]
         : k === "blur"
           ? [0, 40, 1]
           : k === "scrollThreshold"
-            ? [0, 100, 1]
+            ? [0, 100, 0.5]
             : /opacity/i.test(k)
               ? [0, 1, 0.01]
               : k === "hideMs" || k === "showMs"
@@ -2888,6 +3304,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       ["blur", "Background blur (px)"],
       ...FIELD_GROUPS.motion,
       ["scrollThreshold", "Scroll sensitivity threshold (px)"],
+      ["thresholdMode", "Scroll measurement", "distance"],
     ];
     const baseFields = {
       slideDirection: "auto",
@@ -3470,6 +3887,252 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       dockTools.append(pin);
     }
 
+    const dashboardTools = (parent, barId) => {
+      if (this.editorMode || !this._hass?.user?.is_admin) return;
+      const section = block(
+        parent,
+        barId ? "Install or manage dashboard cards" : "Dashboard recovery",
+      );
+      const message = el(
+        "p",
+        section,
+        "Only saved bars and editable storage dashboards are eligible. Every change first saves a complete copy in a separate administrator-only recovery dashboard.",
+      );
+      const area = el("div", section);
+      const hass = this._hass;
+      const run = async (task) => {
+        if (this._working) return;
+        this._working = true;
+        try {
+          await task();
+        } catch (e) {
+          message.textContent =
+            e.message + " Check Dashboard recovery for pending backups.";
+        } finally {
+          this._working = false;
+        }
+      };
+      const ready = () => {
+        if (!this.isConnected || this._hass?.user?.id !== hass.user.id)
+          throw Error("Reopen the dashboard manager.");
+        if (this._dirty || this._saving || this._binding)
+          throw Error("Save or discard the settings draft first.");
+      };
+      const execute = async (target, before, after, description, undoId) => {
+        ready();
+        if (barId && !undoId) {
+          const cards = findSettingsCards(
+            await hass.callWS(dashboardRequest(this.path)),
+          );
+          if (
+            cards.length !== 1 ||
+            !sameConfig(cards[0].settings || {}, this.baseline) ||
+            !migrateSettings(this.baseline).bars[barId]
+          )
+            throw Error("Reload saved bars before installing.");
+        }
+        message.textContent = "Backing up and verifying…";
+        await changeDashboard(hass, target, before, after, description, undoId);
+        area.replaceChildren();
+        message.textContent =
+          "Saved and verified. Open the dashboard and check it, then accept or restore under Backup & Restore → Dashboard recovery.";
+        el("a", area, "Open dashboard").href =
+          "/" + encodeURIComponent(target.url_path);
+      };
+      const load = async () => {
+        ready();
+        area.replaceChildren();
+        const history = await dashboardHistory(hass);
+        message.textContent =
+          "A complete backup is verified before each write. Changes remain pending until you review them.";
+        const targets = history.targets.filter((t) => t.url_path !== this.path);
+        if (!barId) {
+          if (!history.records.length)
+            el("p", area, "No dashboard backups yet.");
+          for (const record of history.records) {
+            const target = targets.find((t) => t.id === record.target.id);
+            const title =
+              record.target.title +
+              " · " +
+              record.status +
+              " · " +
+              new Date(record.date).toLocaleString();
+            const group = block(area, title);
+            el("p", group, record.description);
+            if (!target) {
+              el("p", group, "Original target unavailable.");
+              continue;
+            }
+            el("a", group, "Open dashboard").href =
+              "/" + encodeURIComponent(target.url_path);
+            if (record.status === "pending")
+              button(group, "Accept result", () =>
+                ask(
+                  "Accept dashboard",
+                  title +
+                    ". Confirm you reviewed the dashboard. Keep the latest five reviewed copies and all pending copies.",
+                  () =>
+                    run(async () => {
+                      ready();
+                      await acceptDashboard(hass, record.id);
+                      await load();
+                    }),
+                ),
+              );
+            for (const undo of [true, false])
+              button(
+                group,
+                undo ? "Undo change" : "Restore full dashboard",
+                () =>
+                  run(async () => {
+                    const current = await history.read(target.url_path);
+                    if (undo && !sameConfig(current, record.after))
+                      throw Error(
+                        "Other changes detected. Automatic undo blocked.",
+                      );
+                    if (sameConfig(current, record.before))
+                      throw Error("This backup already matches the dashboard.");
+                    ask(
+                      undo ? "Undo change" : "Restore full dashboard",
+                      title +
+                        ". Back up the current dashboard and replace it with the complete earlier copy. Later edits will be removed.",
+                      () =>
+                        run(() =>
+                          execute(
+                            target,
+                            current,
+                            record.before,
+                            "Restore " + record.date,
+                            record.id,
+                          ),
+                        ),
+                      { danger: true },
+                    );
+                  }),
+              );
+          }
+          return;
+        }
+        if (!targets.length) {
+          el("p", area, "No eligible target dashboards found.");
+          return;
+        }
+        const targetSelect = field(
+          area,
+          "Target dashboard",
+          targets[0].id,
+          () => plans.replaceChildren(),
+          targets.map((t) => [t.id, t.title + " · " + t.url_path]),
+          null,
+          true,
+        );
+        const plans = el("div", area);
+        button(area, "Inspect dashboard", () =>
+          run(async () => {
+            ready();
+            plans.replaceChildren();
+            const target = targets.find((t) => t.id === targetSelect.value);
+            const before = await history.read(target.url_path);
+            if (
+              !before.views?.length ||
+              before.strategy ||
+              findSettingsCards(before).length
+            )
+              throw Error(
+                "Choose a standard dashboard without a management card.",
+              );
+            const card = {
+              type: "custom:floating-nav-bar",
+              settings_dashboard: this.path,
+              bar_id: barId,
+            };
+            before.views.forEach((view, i) => {
+              if (view.strategy || view.type === "panel" || view.panel) return;
+              const sections = view.type === "sections";
+              const groups = sections ? view.sections : [view];
+              groups?.forEach((group, j) => {
+                if (
+                  !Array.isArray(group.cards) ||
+                  (sections && group.type !== "grid")
+                )
+                  return;
+                const label =
+                  (view.title || view.path || "View " + (i + 1)) +
+                  (sections ? " · section " + (j + 1) : "");
+                const box = block(plans, label);
+                const plan = (op, index) => {
+                  if (target.id !== targetSelect.value) return;
+                  const after = clone(before),
+                    v = after.views[i],
+                    cards = sections ? v.sections[j].cards : v.cards;
+                  const old = cards[index];
+                  if (op === "Remove") cards.splice(index, 1);
+                  else if (op === "Replace") cards[index] = { ...old, ...card };
+                  else cards.splice(index, 0, card);
+                  const description =
+                    op +
+                    " · " +
+                    target.title +
+                    " · " +
+                    label +
+                    " · card " +
+                    (index + 1) +
+                    " · " +
+                    (op === "Replace" || op === "Remove"
+                      ? old.bar_id || old.profile || "top"
+                      : "") +
+                    (op === "Remove"
+                      ? ""
+                      : " → " + (dft.bars[barId].name || barId));
+                  ask(
+                    op + " dashboard card",
+                    description +
+                      ". Create or use a private recovery dashboard, verify a complete backup, then write this change immediately. Review before accepting.",
+                    () =>
+                      run(() => execute(target, before, after, description)),
+                    {
+                      danger: op === "Remove" || op === "Replace",
+                      confirm: op,
+                    },
+                  );
+                };
+                for (const [where, n] of [
+                  ["first", 0],
+                  ["last", group.cards.length],
+                ])
+                  button(box, "Install " + where, () => plan("Install", n));
+                group.cards.forEach((existing, n) => {
+                  if (existing.type !== card.type) return;
+                  const line = row(box);
+                  el(
+                    "span",
+                    line,
+                    "Card " +
+                      (n + 1) +
+                      " · " +
+                      (existing.bar_id || existing.profile || "top"),
+                  );
+                  for (const op of ["Replace", "Remove"])
+                    button(line, op, () => plan(op, n));
+                });
+              });
+            });
+            if (!plans.children.length)
+              el(
+                "p",
+                plans,
+                "No eligible card groups. Use manual YAML for this layout.",
+              );
+          }),
+        );
+      };
+      button(
+        section,
+        barId ? "Choose dashboard" : "Load recovery history",
+        () => run(load),
+      );
+    };
+
     let promotion;
     if (inBars) {
       const global = this._global,
@@ -3511,6 +4174,81 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       this.preview = el("div", dock);
       if (category === "motion")
         this.motionLab({ body, field, button, el, dock });
+      if (!functionalPage) {
+        const collection = block(body, "Original Collection");
+        collection.open = true;
+        const tools = row(collection);
+        const select = field(
+          tools,
+          "Collection design",
+          category === "motion" ? "motion" : effectivePosition(),
+          () => {
+            this._tryOriginal = null;
+          },
+          category === "motion"
+            ? [["motion", "Original Motion"]]
+            : [
+                ["top", "Original Top Bar"],
+                ["bottom", "Original Bottom Bar"],
+              ],
+          null,
+          true,
+        );
+        function effectivePosition() {
+          return scopeValues(dft, b).position === "top" ? "top" : "bottom";
+        }
+        const trial = button(tools, "Preview", () => {
+          this._tryOriginal = this._tryOriginal
+            ? null
+            : { id: global ? null : id, key: select.value, screen };
+          trial.textContent = this._tryOriginal ? "End preview" : "Preview";
+          this.drawPreview();
+        });
+        this._endSample = trial;
+        select.addEventListener(
+          "change",
+          () => (trial.textContent = "Preview"),
+        );
+        const apply = (asGlobal, restore) => {
+          const title = restore
+            ? "Restore original"
+            : asGlobal
+              ? "Apply to Global Defaults"
+              : "Apply preset";
+          const key = select.value;
+          ask(
+            title,
+            select.selectedOptions[0].textContent +
+              " · " +
+              (asGlobal ? "Global Defaults" : name) +
+              " · " +
+              (screen || "all screens") +
+              ". Replace " +
+              category +
+              " customizations in this draft. " +
+              (asGlobal || global
+                ? "Inheriting bars will change after saving. "
+                : "") +
+              "Buttons, actions, visibility and other categories stay intact.",
+            () => {
+              applyOriginal(dft, global || asGlobal ? null : id, key, screen);
+              changed();
+            },
+            { confirm: title, danger: restore },
+          );
+        };
+        button(tools, "Apply preset", () => apply(false, false), "primary");
+        button(tools, "Restore original", () => apply(false, true));
+        if (!global)
+          button(tools, "Apply to Global Defaults", () => apply(true, false));
+        el(
+          "p",
+          collection,
+          category === "motion"
+            ? "Fade for one second. Return after 1.5 seconds of stillness. Inline bars stay visible."
+            : "Mobile bars float. Tablet and desktop bars sit inline. Use Preview screen to compare them.",
+        );
+      }
       const parent = global && !functionalPage ? dft[category] : b;
       const layers = global && !functionalPage ? dft.screenDefaults : b.screens;
       const local = screen ? layers?.[screen] || {} : parent;
@@ -3695,6 +4433,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
                 : copy(),
             );
           this.notice = el("p", body);
+          dashboardTools(body, id);
         }
         el(
           "p",
@@ -3955,6 +4694,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             ...extraFields.filter(([k]) => corners.includes(k)),
           ]);
           renderFields("Button defaults", [
+            ["buttonWidth", "Button width (px, 0 = auto)", 0],
             ["showLabels", "Show labels"],
             ["buttonBackground", "Button backgrounds"],
             ...basicStyles.filter(([k]) => k !== "show_background"),
@@ -4070,52 +4810,59 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       if (!keys.includes(this._button)) this._button = keys[0];
       if (keys.length) {
         const library = el("div", body, undefined, "fields");
-        const search = field(
-          library,
-          "Search buttons",
-          "",
-          () => {},
-          null,
-          null,
-          true,
-        );
-        const choose = field(
-          library,
-          "Select button",
-          this._button,
-          (v) => {
-            this._button = v;
-            this.render();
-          },
-          keys.map((k) => [k, cats[k].name || k]),
-          undefined,
-          true,
-        );
-        this.preview = el("div", dock);
         const id = this._button,
           cur = cats[id];
-        search.oninput = () => {
-          const term = search.value.toLowerCase().trim();
-          const matches = keys.filter((k) =>
-            [cats[k].name, cats[k].icon, cats[k].entity, k]
-              .join(" ")
-              .toLowerCase()
-              .includes(term),
+        this.preview = el("div", dock);
+        const pick = button(library, (cur.name || id) + " ▾", () => {
+          const menu = el("div", library, undefined, "popup");
+          menu.hidden = true;
+          menu.setAttribute("popover", "auto");
+          const search = field(
+            menu,
+            "Search buttons",
+            "",
+            () => {},
+            null,
+            null,
+            true,
           );
-          choose.replaceChildren();
-          for (const k of matches) choose.add(new Option(cats[k].name || k, k));
-          choose.value = id;
-          choose.disabled = !matches.length;
-          if (!matches.length)
-            choose.add(new Option("No matching buttons", ""));
-        };
-        search.onkeydown = (e) => {
-          if (e.key === "Enter" && !choose.disabled) {
-            choose.selectedIndex = 0;
-            choose.onchange();
-          }
-        };
-
+          const results = el("div", menu);
+          const filter = () => {
+            results.replaceChildren();
+            for (const k of keys) {
+              const item = cats[k];
+              if (
+                ![item.name, item.icon, item.entity, k]
+                  .join(" ")
+                  .toLowerCase()
+                  .includes(search.value.toLowerCase().trim())
+              )
+                continue;
+              const opt = button(results, item.name || k, () => {
+                closePopup(menu);
+                this._button = k;
+                this.render();
+              });
+              const icon = el("ha-icon", opt);
+              icon.icon = item.icon;
+              opt.prepend(icon);
+              opt.setAttribute("aria-selected", String(id === k));
+            }
+            if (!results.children.length)
+              el("p", results, "No matching buttons");
+          };
+          search.oninput = filter;
+          search.onkeydown = (e) => {
+            if (e.key === "Enter") results.querySelector("button")?.click();
+          };
+          filter();
+          openPopup(pick, menu);
+          search.focus();
+          menu.addEventListener("toggle", () => {
+            if (menu.hidden) menu.remove();
+          });
+        });
+        pick.setAttribute("aria-label", "Select button");
         button(top, "Duplicate", () =>
           ask(
             "Duplicate button",
@@ -4198,9 +4945,35 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           "Registry association · " + (cur.entityRegistryId || "None"),
           "muted",
         );
-        field(basics, "Active state", cur.activeState || "on", (v) =>
-          write("activeState", v),
+        const highlight = field(
+          basics,
+          "Highlight button when",
+          cur.activeState || "on",
+          (v) => write("activeState", v),
         );
+        const states = el("datalist", basics);
+        highlight.setAttribute("list", (states.id = newId()));
+        const entity = this._hass?.states?.[cur.entity];
+        for (const v of new Set(
+          [
+            entity?.state,
+            ...(entity?.attributes?.options || []),
+            "on",
+            "off",
+            "open",
+            "closed",
+            "playing",
+            "paused",
+            "home",
+            "not_home",
+          ].filter(Boolean),
+        )) {
+          el(
+            "option",
+            states,
+            (entity && this._hass.formatEntityState?.(entity, v)) || v,
+          ).value = v;
+        }
         field(basics, "Spin when active", cur.spinWhenActive ?? false, (v) =>
           write("spinWhenActive", v),
         );
@@ -4434,6 +5207,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         el("h3", group, title);
         return group;
       };
+      dashboardTools(body);
       const backup = section("Backup and export"),
         merge = section("Merge existing designs"),
         restore = section("Restore complete configuration");
@@ -4683,7 +5457,10 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
   drawPreview() {
     if (!this.preview?.isConnected) return;
     this.stopLab();
-    const bp = this.draft.breakpoints || {},
+    const trial = this._tryOriginal,
+      draft = trial ? clone(this.draft) : this.draft;
+    if (trial) applyOriginal(draft, trial.id, trial.key, trial.screen);
+    const bp = draft.breakpoints || {},
       screen = this._previewScreen || "mobile";
 
     const w = screenWidth(bp, screen);
@@ -4691,7 +5468,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         this._tab === "buttons"
           ? resolve(
               {
-                ...this.draft,
+                ...draft,
                 screenDefaults: {},
                 bars: { library: { buttons: [], position: "inline" } },
               },
@@ -4700,8 +5477,8 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             )
           : resolve(
               this._global
-                ? { ...this.draft, bars: { template: this.draft.configure } }
-                : this.draft,
+                ? { ...draft, bars: { template: draft.configure } }
+                : draft,
               { bar_id: this._global ? "template" : this._selected },
               w,
             ),
@@ -4713,8 +5490,8 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     ) {
       o.position = this._labPosition;
       o.scrollMode = scopeValues(
-        this.draft,
-        this._global ? this.draft.configure : this.draft.bars[this._selected],
+        draft,
+        this._global ? draft.configure : draft.bars[this._selected],
         screen,
       ).scrollMode;
     }
@@ -4777,7 +5554,12 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       "",
       o.visible === false
         ? "Hidden on this screen"
-        : [screen, o.position, scrollMode(o)].join(" · "),
+        : [
+            trial ? "Preset preview" : "Draft",
+            screen,
+            o.position,
+            scrollMode(o),
+          ].join(" · "),
     );
     if (o.visible === false) return;
     const bar = make(box, "div", "preview");

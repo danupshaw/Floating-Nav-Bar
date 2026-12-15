@@ -4,7 +4,7 @@ import subprocess
 import yaml
 from playwright.sync_api import sync_playwright
 
-old = subprocess.check_output(["git","show",os.environ.get("PREVIOUS_REF", "494bb07")+":floating-nav-bar.js"], text=True)
+old = subprocess.check_output(["git","show",os.environ.get("PREVIOUS_REF", "3b5594d")+":floating-nav-bar.js"], text=True)
 errors=[]
 fixture = """
 () => {
@@ -266,5 +266,87 @@ with sync_playwright() as p:
               const equal=JSON.stringify(sizes(pair[0]))===JSON.stringify(sizes(pair[1]));
               return equal&&m.preview.style.background.includes(dark?'32, 36, 41':'238, 242, 246')&&q('ha-card').scrollWidth<=innerWidth+1;
             }""",dark),(dark,width)
+    ev("localStorage.clear()")
+    load()
+    ev("""()=>{window.data={starter:'original'};m.setConfig({settings:data});
+      window.a=add({bar_id:'top',settings_dashboard:'test'});
+      window.b=add({bar_id:'bottom',settings_dashboard:'test'})}""")
+    for width in [320,390,767,768,1280]:
+        t.set_viewport_size({'width':width,'height':844})
+        t.wait_for_timeout(250)
+        assert ev("a.opts.items.length===7&&b.opts.items.length===4")
+        assert ev("a.opts.position===(innerWidth<768?'top':'inline')&&b.opts.position===(innerWidth<768?'bottom':'inline')")
+        if width<768:
+            assert ev("box(a.bar).height===47&&box(b.bar).height===65&&getComputedStyle(b.bar).borderTopLeftRadius==='25px'")
+            assert ev("""()=>[a,b].every(card=>{
+              const rects=[...card.child.shadowRoot.querySelectorAll('.bubble-sub-button')].map(box).filter(x=>x.width);
+              return rects.length===card.opts.items.length&&rects.every((r,i)=>r.left>=0&&r.right<=innerWidth+1&&(!i||r.left>=rects[i-1].right-.5))
+            })"""),width
+    t.set_viewport_size({'width':390,'height':844})
+    t.wait_for_timeout(200)
+    assert ev("""()=>{a.onScroll(8.5);a.onScroll(8);if(a.bar.inert)return false;a.onScroll(-9);return a.bar.inert&&!b.bar.inert}""")
+    t.wait_for_timeout(1550)
+    assert ev("!a.bar.inert")
+    load()
+    assert ev("""()=>{const before=JSON.stringify(m.draft);tab('appearance');const choice=q('[aria-label="Collection design"]');
+      choice.value='bottom';choice.onchange();btn('Preview').click();
+      if(m.labOptions.height!==65||JSON.stringify(m.draft)!==before)return false;
+      btn('Apply preset').click();q('dialog[open] button').click();if(JSON.stringify(m.draft)!==before)return false;
+      btn('Apply preset').click();confirmEdit();const b=m.draft.bars.true;
+      if(b.height!==65||!b.screens.mobile.visible||b.buttons[0]!=='star')return false;
+      b.height=120;tab('appearance');btn('Restore original').click();confirmEdit();
+      tab('lab');btn('Preview').click();if(m.labOptions.hideMs!==1000||b.hideMs)return false;
+      btn('Apply to Global Defaults').click();confirmEdit();return m.draft.motion.hideMs===1000&&b.height===65&&m.draft.bars.second.height===undefined
+    }""")
+    assert ev("""async()=>{
+      const target={mode:'storage',url_path:'sample-panel',title:'Sample',id:'abc'};
+      const rows=[target],before={views:[{cards:[{type:'markdown',content:'keep'}]}]},after=structuredClone(before);
+      after.views[0].cards.push({type:'custom:floating-nav-bar',bar_id:'top'});
+      const docs={'sample-panel':structuredClone(before)};let blocked=true;
+      const admin={user:{is_admin:true},callWS:async req=>{
+        if(req.type==='lovelace/dashboards/list')return rows;
+        if(req.type==='lovelace/dashboards/create'){rows.push({...req,id:'vault'});return rows.at(-1)}
+        if(req.type==='lovelace/config/save'){if(blocked&&req.config.floatingNavHistory?.length)return;docs[req.url_path]=structuredClone(req.config);return}
+        return structuredClone(docs[req.url_path])
+      }};
+      try{await changeDashboard(admin,target,before,after,'add');return false}catch{}
+      if(!sameConfig(docs[target.url_path],before))return false;
+      blocked=false;await changeDashboard(admin,target,before,after,'add');
+      let history=await dashboardHistory(admin);
+      if(!sameConfig(history.records[0].before,before)||history.records[0].status!=='pending')return false;
+      try{await changeDashboard(admin,target,before,after,'conflict');return false}catch{}
+      await acceptDashboard(admin,history.records[0].id);
+      await changeDashboard(admin,target,after,before,'restore',history.records[0].id);
+      history=await dashboardHistory(admin);
+      return sameConfig(history.records[0].before,after)&&sameConfig(docs[target.url_path],before)
+    }""")
+    assert ev("""()=>{h.user={id:'demo'};m.hass=h;tab('lab');m.rememberSession();
+      const panel=document.createElement('floating-nav-settings');panel.hass=h;panel.setConfig({settings:data});document.body.append(panel);
+      const ok=panel._tab==='lab'&&panel._dirty&&panel.draft.motion.hideMs===1000;panel.remove();return ok}""")
+    load()
+    assert ev("""async()=>{
+      const target={mode:'storage',url_path:'sample-panel',title:'Sample',id:'abc'};
+      const rows=[target],original=h.callWS;
+      const docs={'sample-panel':{views:[{type:'sections',sections:[{type:'grid',cards:[{type:'markdown',content:'keep'}]}]}]}};
+      const list=()=>docs['sample-panel'].views[0].sections[0].cards;
+      h.user={is_admin:true,id:'admin'};
+      h.callWS=async req=>{
+        if(req.type==='lovelace/dashboards/list')return rows;
+        if(req.type==='lovelace/dashboards/create'){rows.push({...req,id:'vault'});return rows.at(-1)}
+        if(req.type==='lovelace/config/save'){docs[req.url_path]=structuredClone(req.config);return}
+        if(req.url_path in docs)return structuredClone(docs[req.url_path]);
+        return original(req)
+      };
+      tab('bars');
+      const inspect=async()=>{btn('Choose dashboard').click();await wait();btn('Inspect dashboard').click();await wait()};
+      await inspect();btn('Install first').click();if(rows.length!==1||list().length!==1)return false;
+      confirmEdit();await wait();if(list()[0].bar_id!=='true'||list()[1].content!=='keep')return false;
+      m._selected='second';m.render();await inspect();btn('Replace').click();confirmEdit();await wait();
+      if(list()[0].bar_id!=='second')return false;
+      await inspect();btn('Remove').click();confirmEdit();await wait();
+      if(list().length!==1||list()[0].content!=='keep')return false;
+      tab('advanced');btn('Load recovery history').click();await wait();btn('Undo change').click();await wait();confirmEdit();await wait();
+      return list()[0].bar_id==='second'&&list()[1].content==='keep'&&docs[vaultPath].floatingNavHistory.length===4;
+    }""")
     assert not errors,errors
     print("Browser checks passed")

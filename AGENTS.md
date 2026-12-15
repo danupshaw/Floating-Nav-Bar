@@ -39,3 +39,7 @@ Keep the Button Library independent of bar selection. Edit authoritative library
 - Edit directly. Determine local ownership by key presence. Use accessible mdi:restore controls and delete keys to resume inheritance. Confirm consequential changes and explain scope. Promotion affects one category and selected screens, preserves existing local exceptions and saves the full draft with conflict and readback checks.
 - Share light and dark schemas, show both color modes and keep Motion Lab controls pinned with the draft preview. Use the installed visibility controller and shared viewport rules. Measure automatic space only for enabled floating bars, once per edge, including while temporarily hidden.
 - Test populated upgrades, duplicate buttons, equal-valued overrides, cancellation, category isolation and real browser layouts before distribution.
+
+## Original Collection and safe installation
+
+Publish the approved portable visual and motion values only. Keep original dashboard files, personal actions, private paths, registry IDs and backups outside the repository. Preserve existing settings, including the legacy empty settings object. New cards use the explicit original starter. Keep appearance and motion independently previewable, confirm application and restoration, and retain the shared scroll engine. Require a complete verified private backup and a conflict check before every managed target write, including restoration. Retain unresolved history across clients and never include it in shared settings exports.

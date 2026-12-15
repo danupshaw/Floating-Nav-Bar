@@ -1,12 +1,32 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.2.7**
+**Navigation Management Center · v0.3.0**
 
-v0.2.7 — Edit each bar in Configure, Appearance and Motion Lab. Reuse a button with different actions, restore inherited settings and test motion from the pinned preview. Existing bar IDs and dashboard cards stay in place.
+v0.3.0 — Try Original Top Bar, Original Bottom Bar and Original Motion independently. Preview each design before applying it. Administrators can install dashboard cards with verified backups and recover earlier layouts.
 
 [Release notes](RELEASE_NOTES.md) · [Validation](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
 A Home Assistant dashboard card powered by Bubble Card. Store shared navigation in one dashboard and reuse it across views and screen sizes.
+
+## Original Collection
+
+![Illustrated light and dark bars fading and returning together](examples/original-collection.svg)
+
+*Animated illustration with sample icons. Reduced-motion clients can show a still frame.*
+
+| Design | Mobile appearance or behavior |
+| --- | --- |
+| Original Top Bar | Seven starter shortcuts, a 47 px square-edged strip, 87.5% white or black fill and a light gray lower rule. |
+| Original Bottom Bar | Four starter shortcuts, a 65 px strip, 92.5% white or black fill, a gray upper rule and 25 px upper corners. |
+| Original Motion | A single scroll step above 8.5 CSS pixels in either direction starts a one-second ease-in-out fade. After 1.5 seconds without scrolling, the bar fades back over one second. No slide. |
+
+**Try the designs.** In Nav Bars, choose a bar and open Appearance → Original Collection. Select a design and press Preview. Compare Light and Dark on Mobile, then change the preview screen to see the inline layout. End preview or confirm Apply preset. Open Motion Lab, select Original Motion and press Preview, then Scroll down. Leave the simulator still to see the return. Inline bars stay visible. Use Preview position to try a floating edge.
+
+Apply to Global Defaults updates inheriting bars after saving. Choose All screens for the complete responsive design, or limit the change to one screen. Restore original reapplies the selected built-in values after confirmation. The small restore icon on a field resumes inheritance. Applying an appearance preserves button count, order, custom actions, button exceptions and visibility. To use the seven- and four-button arrangements, start with the supplied top and bottom bars.
+
+**Portability.** Both floating designs are centered with a 510 px maximum width. The top uses an effective 56 px offset including its original margin. The bottom respects the device safe area. Tablet and desktop use transparent inline rows. The original floating-only 28 px sidebar correction above 800 px is omitted because those layouts switch inline at 768 px by default. The editor uses your configured viewport boundaries. Gaps shrink on narrow screens. The main icon and sub-buttons share one layout, so spacing, theme effects and icon sizes can differ from the original Bubble Card modules. Hidden bars stop receiving touches immediately.
+
+Starter shortcuts use standard icons and built-in navigation. Sample device shortcuts start with no action. Choose entities and actions in Button Library using the native pickers and discovered destinations. State colors depend on your own bindings. No private helper, dashboard export or external scroll script is needed.
 
 ## Installation
 
@@ -15,7 +35,7 @@ A Home Assistant dashboard card powered by Bubble Card. Store shared navigation 
 3. Open an existing dashboard containing a Floating Nav Settings card, or create a storage-mode dashboard with path `floating-nav-settings`. Add one manual card:
 ```yaml
 type: custom:floating-nav-settings
-settings: {}
+settings: {starter: original}
 ```
 For a new empty dashboard's raw configuration editor, use [examples/settings-dashboard.yaml](examples/settings-dashboard.yaml). For existing settings dashboards, do not replace saved YAML.
 4. Exit edit mode. The management center is visible directly on the dashboard. No new backend integration, restart or manual resource registration is required for Marketplace installs.
@@ -44,6 +64,16 @@ settings_dashboard: "floating-nav-settings"
 
 Keep the generated ID and dashboard path together. Renaming the bar preserves its ID. Changing the settings dashboard URL requires updating the path in installed cards. Existing profile references still work. Keep exactly one settings card on the source dashboard and grant readers access. Do not edit the same settings concurrently. The readback check detects mismatches but cannot make concurrent writes atomic.
 
+## Dashboard installation and recovery
+
+Administrators can save the settings draft, then open **Configure → Install or manage dashboard cards**. Choose a dashboard, inspect its views and select a card group. Install first or last, replace an existing Floating Nav Bar reference while keeping instance options, or remove a Floating Nav Bar card. Review the target, card index and operation before confirming. For unsupported layouts use Copy card YAML. Managed writes are limited to listed storage dashboards with direct card lists or grid sections. Panel, strategy and settings views are excluded.
+
+The first confirmed write creates a hidden administrator-only storage dashboard at `floating-nav-recovery`. Keep it private and intact. It contains complete copies of the target configurations, which may include sensitive values. Every write requires a verified before-and-after record and a second target comparison. Concurrent Home Assistant writes cannot be made atomic. Avoid simultaneous edits. A failed verification can leave a pending record even if the target did not change.
+
+Open the target and check it. In **Backup & Restore → Dashboard recovery**, load the history and accept the result only after review. Undo requires an unchanged result. Full restore overwrites later edits after confirmation and a new verified backup. Review restored dashboards too. Pending copies remain until resolved. The latest five reviewed copies per dashboard are retained. Large configurations can exceed storage or message limits. A failed backup blocks the target write. Keep independent Home Assistant backups.
+
+Editor context and unsaved settings can resume within the same signed-in browser tab using session storage. Clearing storage, closing the tab, or restarting the app can lose an unsaved draft. Save important changes. A changed baseline requires reconciliation before saving.
+
 ## Inheritance and placement
 
 **Configure** defines the button list, order, spacing, distribution and placement exceptions. Global Defaults supplies a starting arrangement. Changing it leaves existing layouts alone. Reset Configure to copy the current starting arrangement into an existing bar. Duplicating a bar assigns new bar and placement IDs while retaining shared button references and screen overrides.
@@ -68,7 +98,7 @@ To promote a design, choose the bar and panel, select one screen or All screens,
 
 Use the icon and entity pickers, RGB picker or hex entry, and individual tap, hold and double-tap action editors. Search destinations by name or path under dashboards, views and panels. The list reflects the current account. A discovered dashboard ID can follow a changed URL when Home Assistant retains the ID. Hand-entered paths and changed view slugs may need manual correction. Advanced JSON is optional.
 
-New entity selections bind to registry IDs. Missing bindings disable dependent controls. Reselect legacy unbound entities to establish identity. Conditional visibility controls display only. Pick a monitored entity and its required state. Unknown, unavailable and missing readings hide the shortcut.
+New entity selections bind to registry IDs. Missing bindings disable dependent controls. Reselect legacy unbound entities to establish identity. Conditional visibility controls display only. Highlight button when controls the active color and optional rotation. Pick a monitored entity and its required state. Unknown, unavailable and missing readings hide the shortcut.
 
 The sticky preview can float at the bottom. Switch between Home Assistant, light and dark previews without changing the dashboard theme. The catalog shows inactive, active and unavailable examples without running actions. Use the bar preview for local overrides and spacing. Preview size is constrained by the editor.
 
@@ -92,7 +122,7 @@ If the card cannot resolve a bar, read its diagnostic, check the saved source pa
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.2.7 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.3.0 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## License and credits
 

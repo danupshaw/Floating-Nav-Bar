@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 248" role="img" aria-labelledby="title">
+<title id="title">Original Collection. Seven shortcuts above and four below. Both fade and return together.</title>
+<style>
+ text{font:600 15px system-ui,sans-serif;letter-spacing:2px;fill:#e3f2ff}
+ @media(prefers-reduced-motion:no-preference){.bars{animation:fade 5s infinite ease-in-out}}
+ @keyframes fade{0%,35%,85%,100%{opacity:1}55%,65%{opacity:0}}
+</style>
+<defs>
+ <linearGradient id="bg" x2="1" y2=".4"><stop stop-color="#286178"/><stop offset="1" stop-color="#152139"/></linearGradient>
+ <g id="home"><path d="M-10 0 0-9 10 0M-7-2V9H-2V3H2V9H7V-2"/></g>
+ <g id="grid"><path d="M-9-9H-2V-2H-9ZM2-9H9V-2H2ZM-9 2H-2V9H-9ZM2 2H9V9H2Z"/></g>
+ <g id="icons" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+  <use href="#home" x="36"/><path d="M86 2a7 7 0 1 1 10 0l-2 3h-6ZM89 9h4"/>
+  <path d="M146-10l8 3v6q0 6-8 11-8-5-8-11v-6Z"/>
+  <path d="M198 1v-8a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0M201 1V5"/>
+  <circle cx="256" r="10"/><path d="M254-4l6 4-6 4Z"/>
+  <path d="M313-10 304 1h6l-1 9 9-12h-6Z"/><use href="#grid" x="366"/>
+ </g>
+ <g id="lower" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4">
+  <use href="#home" x="57"/><use href="#grid" x="153"/>
+  <path d="M249-11l3 7 8 1-6 6 2 8-7-4-7 4 2-8-6-6 8-1Z"/>
+  <path d="M335-6l10-5 10 5-10 5ZM335 0l10 5 10-5M335 6l10 5 10-5"/>
+ </g>
+</defs>
+<rect width="900" height="248" rx="18" fill="url(#bg)"/>
+<text x="24" y="33">LIGHT</text><text x="474" y="33">DARK</text>
+<g fill="#9bd7dc" opacity=".22"><rect x="24" y="70" width="402" height="133" rx="20"/><rect x="474" y="70" width="402" height="133" rx="20"/></g>
+<g class="bars">
+ <g transform="translate(24 51)" color="#263743">
+  <rect width="402" height="47" fill="white" opacity=".875"/><path d="M0 46.5H402" stroke="lightgray"/>
+  <use href="#icons" y="24"/>
+  <path d="M0 173V133q0-25 25-25H377q25 0 25 25V173Z" fill="white" opacity=".925"/>
+  <use href="#lower" y="140"/>
+ </g>
+ <g transform="translate(474 51)" color="#eceff1">
+  <rect width="402" height="47" opacity=".875"/><path d="M0 46.5H402" stroke="lightgray"/>
+  <use href="#icons" y="24"/>
+  <path d="M0 173V133q0-25 25-25H377q25 0 25 25V173Z" opacity=".925"/>
+  <use href="#lower" y="140"/>
+ </g>
+</g>
+</svg>
