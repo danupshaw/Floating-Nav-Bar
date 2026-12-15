@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1 — Installation and recovery refinements
+
+v0.3.1 — Install across selected dashboard views, protect recovery copies with encryption and fine-tune your bars with direct positioning and separate hide and return speed patterns.
+
+- Unlock Dashboard Backup Library through a secure Home Assistant connection. Use a recovery passphrase you can retrieve on another device. Encrypt any existing recovery copies when prompted.
+- Review installations before confirming. Each target dashboard gets a complete verified backup. Review the result on the actual dashboard before accepting it.
+- Set percentage positions in Buttons & Order and choose friendly entity highlight states or a custom value.
+
 ## 0.3.0 — Original Collection
 
 v0.3.0 — Try Original Top Bar, Original Bottom Bar and Original Motion independently. Preview each design before applying it. Administrators can install dashboard cards with verified backups and recover earlier layouts.

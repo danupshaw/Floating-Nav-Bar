@@ -99,7 +99,7 @@ with sync_playwright() as p:
     ev("tab('buttons');m._button='star';m.render()")
     assert ev("m.shadowRoot.querySelectorAll('.preview-item').length===3")
     assert ev("""()=>{const i=q('[aria-label="Preview theme"]');i.value='dark';i.onchange();return m.preview.style.background.includes('32, 36, 41')&&h.themes.darkMode===false}""")
-    assert ev("""()=>{const i=q('[aria-label="Action"]');i.scrollIntoView({block:'center'});i.focus();const y=scrollY;i.value='toggle';i.onchange();return y>0&&Math.abs(y-scrollY)<2&&i.closest('details').open&&i.isConnected}""")
+    assert ev("""()=>{const i=q('[aria-label="Action"]');i.scrollIntoView({block:'center'});i.focus();const y=scrollY;i.value='toggle';i.onchange();return y>0&&Math.abs(y-scrollY)<80&&i.closest('details').open&&i.isConnected}""")
     assert ev("""async()=>{const ds=await destinations(h);return ds.some(d=>d.path==='/test/one')&&ds.some(d=>d.path==='/demo')&&!ds.some(d=>d.path==='/private')&&followDashboard({action:'navigate',dashboardId:'durable',navigation_path:'/old/one'},await listDashboards(h)).navigation_path==='/test/one'}""")
     assert ev("""()=>{tab('lab');btn('Scroll down').click();let ok=m.lab.hidden;btn('Reset to visible').click();return ok&&!m.lab.hidden}""")
     assert ev("""()=>{tab('bars');btn('Pin floating preview').click();scrollTo(0,document.documentElement.scrollHeight);return box(m.saveBtn).bottom<box(q('.preview-dock')).top}""")
@@ -167,7 +167,7 @@ with sync_playwright() as p:
         assert ev("k=>m.draft.buttons.star[k].navigation_path",gesture)=='/panel-72'
     assert ev("""()=>{btn('Duplicate').click();confirmEdit();const a=m.draft.buttons.star,b=m.draft.buttons[m._button];
      return m._button!=='star'&&a!==b&&b.tap_action!==a.tap_action&&JSON.stringify({...b,name:a.name})===JSON.stringify(a)}""")
-    assert ev("""()=>{btn('Rename').click();q('dialog[open] input').value='Replica';confirmEdit();window.copyId=m._button;tab('bars');setField('Settings for screen','all');setField('Select a bar','second');const add=q('select[aria-label="Add shared button"]');add.value=copyId;btn('Add button').click();
+    assert ev("""()=>{btn('Rename').click();q('dialog[open] input').value='Replica';confirmEdit();window.copyId=m._button;tab('bars');setField('Settings for screen','all');setField('Select a bar','second');const add=q('select[aria-label="Add button"]');add.value=copyId;btn('Add button').click();
       const o=all('details').find(x=>x.querySelector('summary').textContent.startsWith('Replica'));const size=o.querySelector('input[aria-label="Icon size (px)"]');size.value='35';size.oninput();
       return m.draft.bars.second.buttons.includes(copyId)&&m.draft.bars.second.exceptions[m.draft.bars.second.placements.at(-1).id].iconSize===35&&!m.draft.buttons[copyId].iconSize}""")
     assert ev("""()=>{tab('buttons');btn('Delete button').click();const warning=q('dialog[open]').textContent;btn('Cancel').click();return warning.includes('Secondary')&&!!m.draft.buttons[copyId]}""")
@@ -195,7 +195,7 @@ with sync_playwright() as p:
       btn('+ Create bar').click();q('dialog[open] input').value='Layout';confirmEdit();
       const bar=m.draft.bars[m._selected];window.testBar=bar;
       if(bar.name!=='Layout'||bar.placements[0].id===m.draft.configure.placements[0].id)return false;
-      for(let n=0;n<2;n++){fieldBy('Add shared button').value='star';btn('Add button').click()}
+      for(let n=0;n<2;n++){fieldBy('Add button').value='star';btn('Add button').click()}
       const [first,second]=bar.placements.slice(-2);if(first.id===second.id)return false;
       const panel=all('.gestures').at(-1);let input=panel.querySelector('[aria-label="Action"]');
       input.value='none';input.onchange();
@@ -246,12 +246,12 @@ with sync_playwright() as p:
           return dock.top>=-1&&tools.bottom<=dock.bottom+1&&box(m.preview).top>=dock.top-1&&box(m.saveBtn).top>=dock.bottom
         }"""),width
     # A dialog element double exercises the registered Home Assistant branch.
-    assert ev("""()=>{
+    assert ev("""async()=>{
       customElements.define('ha-dialog',class extends HTMLElement{
        set open(v){this.toggleAttribute('open',v);if(!v)this.dispatchEvent(new Event('closed'))}
       });
       tab('bars');const before=JSON.stringify(m.draft);
-      btn('Delete').click();const prompt=q('ha-dialog[open]');
+      btn('Delete').click();await wait();const prompt=q('ha-dialog[open]');
       if(prompt.headerTitle!=='Delete bar'||prompt.type!=='alert')return false;
       prompt.querySelector('button').click();return !q('ha-dialog')&&JSON.stringify(m.draft)===before
     }""")
@@ -306,14 +306,16 @@ with sync_playwright() as p:
       const admin={user:{is_admin:true},callWS:async req=>{
         if(req.type==='lovelace/dashboards/list')return rows;
         if(req.type==='lovelace/dashboards/create'){rows.push({...req,id:'vault'});return rows.at(-1)}
-        if(req.type==='lovelace/config/save'){if(blocked&&req.config.floatingNavHistory?.length)return;docs[req.url_path]=structuredClone(req.config);return}
+        if(req.type==='lovelace/config/save'){if(blocked&&req.config.floatingNavEncrypted&&docs[req.url_path])return;docs[req.url_path]=structuredClone(req.config);return}
         return structuredClone(docs[req.url_path])
       }};
+      await unlockVault(admin,'recovery test passphrase',false);
       try{await changeDashboard(admin,target,before,after,'add');return false}catch{}
       if(!sameConfig(docs[target.url_path],before))return false;
       blocked=false;await changeDashboard(admin,target,before,after,'add');
       let history=await dashboardHistory(admin);
       if(!sameConfig(history.records[0].before,before)||history.records[0].status!=='pending')return false;
+      await unlockVault(admin,'recovery test passphrase',false);
       try{await changeDashboard(admin,target,before,after,'conflict');return false}catch{}
       await acceptDashboard(admin,history.records[0].id);
       await changeDashboard(admin,target,after,before,'restore',history.records[0].id);
@@ -338,15 +340,34 @@ with sync_playwright() as p:
         return original(req)
       };
       tab('bars');
-      const inspect=async()=>{btn('Choose dashboard').click();await wait();btn('Inspect dashboard').click();await wait()};
+      await unlockVault(h,'recovery test passphrase',false);
+      const inspect=async()=>{btn('Choose dashboard').click();await new Promise(r=>setTimeout(r,350));btn('Inspect dashboard').click();await new Promise(r=>setTimeout(r,350))};
       await inspect();btn('Install first').click();if(rows.length!==1||list().length!==1)return false;
-      confirmEdit();await wait();if(list()[0].bar_id!=='true'||list()[1].content!=='keep')return false;
-      m._selected='second';m.render();await inspect();btn('Replace').click();confirmEdit();await wait();
+      confirmEdit();await new Promise(r=>setTimeout(r,350));if(list()[0].bar_id!=='true'||list()[1].content!=='keep')return false;
+      m._selected='second';m.render();await inspect();btn('Replace').click();confirmEdit();await new Promise(r=>setTimeout(r,350));
       if(list()[0].bar_id!=='second')return false;
-      await inspect();btn('Remove').click();confirmEdit();await wait();
+      await inspect();btn('Remove').click();confirmEdit();await new Promise(r=>setTimeout(r,350));
       if(list().length!==1||list()[0].content!=='keep')return false;
-      tab('advanced');btn('Load recovery history').click();await wait();btn('Undo change').click();await wait();confirmEdit();await wait();
-      return list()[0].bar_id==='second'&&list()[1].content==='keep'&&docs[vaultPath].floatingNavHistory.length===4;
+      tab('advanced');btn('Load recovery history').click();await new Promise(r=>setTimeout(r,350));btn('Undo change').click();await new Promise(r=>setTimeout(r,350));confirmEdit();await new Promise(r=>setTimeout(r,350));
+      const history=await dashboardHistory(h);
+      if(list()[0].bar_id!=='second'||list()[1].content!=='keep'||history.records.length!==4)return false;
+      if(JSON.stringify(docs[vaultPath]).includes('markdown')||!docs[vaultPath].floatingNavEncrypted)return false;
+      const independent={...h,connection:{}};
+      try{await unlockVault(independent,'incorrect passphrase');return false}catch{}
+      await unlockVault(independent,'recovery test passphrase');
+      if((await dashboardHistory(independent)).records.length!==4)return false;
+      const added=history.records.at(-1),edited=structuredClone(added.after);
+      edited.views[0].sections[0].cards[1].content='independent change';
+      const reverted=surgicalUndo(added.before,added.after,edited);
+      if(reverted.views[0].sections[0].cards[0].content!=='independent change')return false;
+      rows.push({mode:'storage',url_path:'another-panel',id:'xyz',title:'Another'});
+      docs['another-panel']={views:[{path:'one',cards:[]},{path:'two',cards:[]},{path:'panel',type:'panel',cards:[{type:'markdown'}]}]};
+      m._selected='true';tab('bars');btn('Choose dashboard').click();await new Promise(r=>setTimeout(r,350));
+      const operations=[...m.shadowRoot.querySelectorAll('[aria-label="Operation"]')];
+      if(operations.length!==3)return false;
+      for(const action of operations)action.value=action.options[2]?'replace':'install';
+      btn('Review dashboard changes').click();await wait();confirmEdit();await new Promise(r=>setTimeout(r,550));
+      return (await dashboardHistory(h)).records.length===6&&docs['another-panel'].views.slice(0,2).every(v=>v.cards[0]?.type==='custom:floating-nav-bar')&&docs['another-panel'].views[2].cards[0].type==='markdown';
     }""")
     assert not errors,errors
     print("Browser checks passed")

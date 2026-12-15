@@ -1,5 +1,9 @@
 # Roadmap
 
+## 0.3.1 — Installation and recovery refinements
+
+Verify secure-context deployment, physical iOS resume, and real dashboard rendering. Continue compatibility testing for complex and generated layouts.
+
 ## 0.3.0 — Original Collection
 
 Verify live recovery permissions, native selectors, app suspension and the new presets on physical phones and tablets. Check the Marketplace update summary and upgrade in place.

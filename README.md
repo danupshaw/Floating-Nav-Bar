@@ -1,8 +1,8 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.3.0**
+**Navigation Management Center · v0.3.1**
 
-v0.3.0 — Try Original Top Bar, Original Bottom Bar and Original Motion independently. Preview each design before applying it. Administrators can install dashboard cards with verified backups and recover earlier layouts.
+v0.3.1 — Install across selected dashboard views, protect recovery copies with encryption and fine-tune your bars with direct positioning and separate hide and return speed patterns.
 
 [Release notes](RELEASE_NOTES.md) · [Validation](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
@@ -66,11 +66,15 @@ Keep the generated ID and dashboard path together. Renaming the bar preserves it
 
 ## Dashboard installation and recovery
 
-Administrators can save the settings draft, then open **Configure → Install or manage dashboard cards**. Choose a dashboard, inspect its views and select a card group. Install first or last, replace an existing Floating Nav Bar reference while keeping instance options, or remove a Floating Nav Bar card. Review the target, card index and operation before confirming. For unsupported layouts use Copy card YAML. Managed writes are limited to listed storage dashboards with direct card lists or grid sections. Panel, strategy and settings views are excluded.
+Administrators can open **Configure → Dashboard Installations** for a saved bar. Unlock backups first, then choose dashboards and review the configuration discovered in each view. Use **Install on Dashboard** to select views, choose Install, Replace or Skip, and review the batch. Floating bars go near their configured edge. Inline bars use the section and card position you select. Existing cards, including nested Floating Nav Bar cards added manually, appear under **Existing installations**. Check for legacy navigation where the manager reports Bubble Card content.
 
-The first confirmed write creates a hidden administrator-only storage dashboard at `floating-nav-recovery`. Keep it private and intact. It contains complete copies of the target configurations, which may include sensitive values. Every write requires a verified before-and-after record and a second target comparison. Concurrent Home Assistant writes cannot be made atomic. Avoid simultaneous edits. A failed verification can leave a pending record even if the target did not change.
+The manager writes to listed storage dashboards with direct card lists or Sections grid groups. Use Copy card YAML for YAML, Panel, strategy and unsupported layouts. Panel views support a single root card, so the manager skips them. The management dashboard and recovery dashboard are excluded. Mixed screen layouts use the first applicable floating position when choosing automatic placement.
 
-Open the target and check it. In **Backup & Restore → Dashboard recovery**, load the history and accept the result only after review. Undo requires an unchanged result. Full restore overwrites later edits after confirmation and a new verified backup. Review restored dashboards too. Pending copies remain until resolved. The latest five reviewed copies per dashboard are retained. Large configurations can exceed storage or message limits. A failed backup blocks the target write. Keep independent Home Assistant backups.
+The recovery dashboard stores encrypted full configurations and transaction records. Use HTTPS or another secure browser context with Web Crypto. Set a recovery passphrase of at least 16 characters and keep it somewhere retrievable. Use the same passphrase to unlock on other devices. The application keeps the unlocked key in memory. Home Assistant's dashboard listing flag alone does not protect the configuration API. The library encrypts its records using AES-GCM with a PBKDF2-derived key. If upgrading with older unencrypted records, unlock and confirm encryption before making any further changes. Until converted, prior snapshots remain in the previously used dashboard format. Changes require a complete persisted backup and a fresh conflict check.
+
+In **Backup & Restore → Dashboard Backup Library**, review transactions and open affected dashboards before accepting. The library compares pending records with the current saved configuration. Undo reverses matching card changes and keeps unrelated edits when the card location can be identified safely. Full restore replaces the dashboard and backs up the current configuration first. When the current state cannot be safely identified, review the backup and recover manually. Select protection for copies you want to retain. Pending records remain protected. Application Settings controls the retained count of reviewed, unprotected backups. Downloads use JSON or the same structured data as YAML 1.2.
+
+Home Assistant's dashboard API has no atomic compare-and-swap. The manager checks before writing and compares the complete readback. A matching configuration confirms the write. Visual checks and acceptance happen separately. An unexpected readback remains pending for recovery.
 
 Editor context and unsaved settings can resume within the same signed-in browser tab using session storage. Clearing storage, closing the tab, or restarting the app can lose an unsaved draft. Save important changes. A changed baseline requires reconciliation before saving.
 
@@ -92,7 +96,7 @@ To promote a design, choose the bar and panel, select one screen or All screens,
 
 - Fixed width is capped by available space. Full width uses the available row. Content width shrinks to fit up to the maximum. Alignment becomes visible when spare space remains. Inline bars use their card width.
 - Zero height follows button size. Allow space for buttons, padding and borders when setting an explicit height. Reserve dashboard space separately for floating bars. Use independent edges for a top-only border. Blur is easiest to see over detailed content with a translucent background.
-- Automatic spacing uses the selected distribution. Relative width allocates flexible space by weight. Manual percentage positions the button center inside the row. Leave half a button at either end. Adjust spacing and offsets carefully and check for overlapping targets at the narrowest width.
+- Automatic spacing uses the selected distribution. Relative width allocates flexible space by weight. Manual percentage positions are editable directly in **Buttons & Order**. The 0% and 100% positions account for the button width. Check intermediate positions for overlap. Adjust spacing and offsets carefully and check for overlapping targets at the narrowest width.
 
 ## Buttons and previews
 
@@ -108,7 +112,7 @@ Confirmations use Home Assistant’s ha-dialog when registered and a browser mod
 
 ## Motion Lab
 
-Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. The transport stays with the preview while you scroll. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
+Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. Choose separate **Hide speed pattern** and **Return speed pattern** settings. Compare the five acceleration patterns using the same one-second demonstration. The transport stays with the preview while you scroll. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
 
 ## Backup and restore
 
@@ -122,7 +126,7 @@ If the card cannot resolve a bar, read its diagnostic, check the saved source pa
 
 For Marketplace installations, open Settings → Updates or the project's Marketplace page and refresh repository information. Install the available build, reload the frontend and verify the version shown on the existing settings dashboard. Do not delete the settings dashboard or old card configurations. If previously installed manually, remove the duplicate manual resource before using the Marketplace resource.
 
-Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.3.0 as a JavaScript module. Do not combine manual and Marketplace resources.
+Manual alternative: copy floating-nav-bar.js to /config/www/ and register /local/floating-nav-bar.js?v=0.3.1 as a JavaScript module. Do not combine manual and Marketplace resources.
 
 ## License and credits
 

@@ -43,3 +43,9 @@ The browser tests use simulated HA data and storage, registered selector and dia
 Cross-checked the repeating top and bottom styling across five archived source configurations. The registered scroll watcher supplied the per-event threshold and idle timer. Archived CSS supplied transition duration, colors, dimensions and edge rules. Use the README portability notes for the intended adaptations. Never commit the source archives or watcher.
 
 113 Node assertions and Chromium tests cover the populated upgrade, factory initialization, breakpoint boundary, no overlap at 320 and 390 px, preview isolation, cancellation, category application and restoration, scroll threshold, delayed return, draft recovery, blocked backup, conflict, installation, replacement, removal, acceptance and undo. The management tests use simulated WebSocket storage and real Bubble Card 3.4.3. They cannot establish live server storage permissions, device behavior or upgrade completion. Confirm those on a test installation before relying on recovery.
+
+## 0.3.1 validation
+
+Run the browser suite with PREVIOUS_REF=043fba6. The simulated storage fixture exercises encrypted persistence, wrong-passphrase rejection, another browser connection, blocked backup writes, conflict detection, installation, replacement, removal, bulk writes, Panel skipping, and surgical undo. The JavaScript and Bubble Card DOM run in Chromium. Verify live HA storage, native elements, backup access, rendering and physical iOS resume separately.
+
+Use the authenticated Home Assistant dashboard API. The dashboard configuration read endpoint must be treated as readable independently of sidebar visibility. Store only encrypted recovery records in the recovery dashboard after conversion. The passphrase and derived key belong in memory. Never commit dashboard exports or test with production modifications.

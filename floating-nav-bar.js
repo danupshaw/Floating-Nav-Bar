@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.3.0 — Navigation Management Center */
-const VERSION = "0.3.0";
+/* Floating Nav Bar 0.3.1 — Navigation Management Center */
+const VERSION = "0.3.1";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -562,8 +562,12 @@ function placementCSS(b, manual) {
   return (
     (manual && p.anchor !== null
       ? "position:absolute!important;left:" +
-        p.anchor +
-        "%!important;top:50%!important;translate:-50% -50%;"
+        (p.anchor === 0 || p.anchor === 100
+          ? p.anchor === 0
+            ? "var(--fnb-half-button, 18px)"
+            : "calc(100% - var(--fnb-half-button, 18px))"
+          : p.anchor + "%") +
+        "!important;top:50%!important;translate:-50% -50%;"
       : "") +
     "margin-inline-start:" +
     p.before +
@@ -587,6 +591,9 @@ function blend(...layers) {
     if (layer.radius != null)
       for (const corner of corners) result[corner] = layer.radius;
     Object.assign(result, layer);
+    if (Object.hasOwn(layer, "easing"))
+      for (const key of ["hideEasing", "showEasing"])
+        if (!Object.hasOwn(layer, key)) result[key] = layer.easing;
     if (layer.hideOnScroll != null && !Object.hasOwn(layer, "scrollMode"))
       result.scrollMode = layer.hideOnScroll ? "idle" : "always";
   }
@@ -689,6 +696,11 @@ function resolve(settings = {}, config = {}, width = 1024) {
     !["linear", "ease", "ease-in", "ease-out", "ease-in-out"].includes(x.easing)
   )
     x.easing = "ease-in-out";
+  for (const key of ["hideEasing", "showEasing"])
+    if (
+      !["linear", "ease", "ease-in", "ease-out", "ease-in-out"].includes(x[key])
+    )
+      x[key] = x.easing;
   const color = normalizeColor;
   for (const k of ["background", "darkBackground", "borderColor"])
     x[k] = color(x[k], DEFAULTS.appearance[k]);
@@ -876,8 +888,87 @@ const dashboardRequest = (path, type = "lovelace/config") => ({
 // Keep recovery snapshots off the shared settings dashboard.
 const vaultPath = "floating-nav-recovery";
 const sameConfig = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const vaultKeys = new WeakMap();
+const encodeBytes = (bytes) =>
+  btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+const decodeBytes = (value) =>
+  Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+async function unlockVault(hass, phrase, validate = true) {
+  if (!hass.user?.is_admin) throw Error("Administrator access required.");
+  if (phrase.length < 16)
+    throw Error("Use a recovery passphrase of at least 16 characters.");
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(phrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  const session = { material };
+  const token = hass.connection || hass;
+  vaultKeys.set(token, session);
+  try {
+    if (validate) await dashboardHistory(hass);
+  } catch (e) {
+    vaultKeys.delete(token);
+    throw e;
+  }
+}
+async function recoveryKey(session, salt) {
+  const id = encodeBytes(salt);
+  if (session.salt === id && session.key) return session.key;
+  session.key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 600000, hash: "SHA-256" },
+    session.material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  session.salt = id;
+  return session.key;
+}
+async function sealHistory(session, records, salt) {
+  const key = await recoveryKey(session, salt);
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const bytes = new TextEncoder().encode(JSON.stringify(records));
+  const cipher = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, bytes),
+  );
+  // Use chunks to avoid exceeding argument and string conversion limits.
+  let binary = "";
+  for (let i = 0; i < cipher.length; i += 16384)
+    binary += String.fromCharCode(...cipher.subarray(i, i + 16384));
+  return {
+    salt: encodeBytes(salt),
+    nonce: encodeBytes(nonce),
+    cipher: btoa(binary),
+  };
+}
+async function openHistory(session, value) {
+  try {
+    const key = await recoveryKey(session, decodeBytes(value.salt));
+    const bytes = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: decodeBytes(value.nonce) },
+      key,
+      decodeBytes(value.cipher),
+    );
+    const records = JSON.parse(new TextDecoder().decode(bytes));
+    if (!Array.isArray(records)) throw Error("Invalid history");
+    return records;
+  } catch {
+    throw Error(
+      "Could not unlock dashboard backups. Check the recovery passphrase.",
+    );
+  }
+}
+
 async function dashboardHistory(hass, create = false) {
   if (!hass.user?.is_admin) throw Error("Administrator access required.");
+  const session = vaultKeys.get(hass.connection || hass);
+  if (!session || !globalThis.isSecureContext)
+    throw Error(
+      "Unlock dashboard backups on a secure Home Assistant connection first.",
+    );
   const rows = await hass.callWS({ type: "lovelace/dashboards/list" });
   let vault = rows.find((row) => row.url_path === vaultPath);
   const targets = rows.filter(
@@ -897,7 +988,6 @@ async function dashboardHistory(hass, create = false) {
   };
   const initial = {
     views: [{ title: "Floating Nav Bar recovery", cards: [] }],
-    floatingNavHistory: [],
   };
   if (!vault && create) {
     vault = await hass.callWS({
@@ -914,21 +1004,185 @@ async function dashboardHistory(hass, create = false) {
       vault.mode !== "storage"
     )
       throw Error("Private recovery storage could not be verified.");
+    initial.floatingNavEncrypted = await sealHistory(
+      session,
+      [],
+      crypto.getRandomValues(new Uint8Array(16)),
+    );
     await save(vaultPath, initial);
   }
   if (vault && (vault.require_admin !== true || vault.mode !== "storage"))
     throw Error("Recovery requires a dedicated administrator-only dashboard.");
   const original = vault ? await read(vaultPath) : initial;
-  if (!Array.isArray(original.floatingNavHistory))
+  if (
+    vault &&
+    !original.floatingNavEncrypted &&
+    !Array.isArray(original.floatingNavHistory)
+  )
     throw Error("Recovery path already in use. No changes made.");
-  const records = clone(original.floatingNavHistory);
+  const records = original.floatingNavEncrypted
+    ? await openHistory(session, original.floatingNavEncrypted)
+    : clone(original.floatingNavHistory || []);
+  const salt = original.floatingNavEncrypted
+    ? decodeBytes(original.floatingNavEncrypted.salt)
+    : crypto.getRandomValues(new Uint8Array(16));
+  const needsSealing = !!vault && !original.floatingNavEncrypted;
   async function commit() {
     if (!vault || !sameConfig(original, await read(vaultPath)))
       throw Error("Recovery history changed. Inspect again.");
-    await save(vaultPath, { ...original, floatingNavHistory: records });
+    const next = {
+      ...original,
+      floatingNavEncrypted: await sealHistory(session, records, salt),
+    };
+    delete next.floatingNavHistory;
+    const latest = await hass.callWS({ type: "lovelace/dashboards/list" });
+    if (
+      !latest.some(
+        (row) =>
+          row.id === vault.id &&
+          row.url_path === vaultPath &&
+          row.require_admin === true &&
+          row.mode === "storage",
+      ) ||
+      !sameConfig(original, await read(vaultPath))
+    )
+      throw Error(
+        "Recovery history or dashboard permissions changed. Inspect again.",
+      );
+    await save(vaultPath, next);
   }
-  return { targets, records, commit, read, save };
+  return {
+    targets,
+    needsSealing,
+    rows: rows.filter((row) => row.url_path !== vaultPath),
+    records,
+    commit,
+    read,
+    save,
+  };
 }
+function dashboardCards(view, visit, path = []) {
+  if (!view || typeof view !== "object") return;
+  if (view.type === "custom:floating-nav-bar") visit(view, path);
+  for (const key of ["sections", "cards", "elements"]) {
+    if (Array.isArray(view[key]))
+      view[key].forEach((child, i) =>
+        dashboardCards(child, visit, [...path, key, i]),
+      );
+  }
+  if (view.card) dashboardCards(view.card, visit, [...path, "card"]);
+}
+function cardGroups(view) {
+  if (view.strategy || view.type === "panel" || view.panel) return [];
+  if (view.type === "sections")
+    return (view.sections || []).flatMap((section, index) =>
+      section.type === "grid" && Array.isArray(section.cards)
+        ? [{ cards: section.cards, index }]
+        : [],
+    );
+  return Array.isArray(view.cards) ? [{ cards: view.cards, index: null }] : [];
+}
+function barPlacement(settings, id) {
+  const positions = [
+    390,
+    screenWidth(settings.breakpoints, "tablet"),
+    screenWidth(settings.breakpoints, "desktop"),
+  ].map((width) => resolve(settings, { bar_id: id }, width).position);
+  return positions.find((p) => p !== "inline") || "inline";
+}
+function surgicalUndo(before, after, current) {
+  if (sameConfig(current, after)) return clone(before);
+  if (
+    !sameConfig(
+      before.views.map((v) => v.path ?? v.title),
+      after.views.map((v) => v.path ?? v.title),
+    ) ||
+    !sameConfig(
+      current.views?.map((v) => v.path ?? v.title),
+      after.views.map((v) => v.path ?? v.title),
+    )
+  )
+    throw Error("View identity changed. Review a full restore.");
+  const output = clone(current);
+  let changes = 0;
+  for (let i = 0; i < before.views.length; i++) {
+    const a = cardGroups(before.views[i]),
+      b = cardGroups(after.views[i]),
+      c = cardGroups(output.views[i]);
+    if (a.length !== b.length || a.length !== c.length)
+      throw Error("Section layout changed. Review a full restore.");
+    for (let j = 0; j < a.length; j++) {
+      const old = a[j].cards,
+        saved = b[j].cards,
+        live = c[j].cards;
+      if (sameConfig(old, saved)) continue;
+      const prefix = old.findIndex((x, k) => !sameConfig(x, saved[k]));
+      const start = prefix < 0 ? old.length : prefix;
+      let end = 0;
+      while (
+        end < Math.min(old.length, saved.length) - start &&
+        sameConfig(old.at(-1 - end), saved.at(-1 - end))
+      )
+        end++;
+      const removed = old.slice(start, old.length - end),
+        added = saved.slice(start, saved.length - end);
+      if (
+        removed.some((card) => card.type !== "custom:floating-nav-bar") ||
+        added.some((card) => card.type !== "custom:floating-nav-bar")
+      )
+        throw Error("The recorded change is too broad for surgical undo.");
+      let candidates = [];
+      if (added.length)
+        for (let k = 0; k <= live.length - added.length; k++) {
+          if (sameConfig(live.slice(k, k + added.length), added))
+            candidates.push(k);
+        }
+      else
+        for (let k = 0; k <= live.length; k++) {
+          const left = start > 0 ? saved[start - 1] : null,
+            right = saved[start];
+          if (
+            (left ? sameConfig(live[k - 1], left) : k === 0) &&
+            (right ? sameConfig(live[k], right) : k === live.length)
+          )
+            candidates.push(k);
+        }
+      if (candidates.length !== 1)
+        throw Error(
+          "The changed card location is ambiguous. Review a full restore.",
+        );
+      const [index] = candidates;
+      live.splice(index, added.length, ...clone(removed));
+      changes++;
+    }
+  }
+  if (!changes) throw Error("No supported card changes found.");
+  return output;
+}
+function recoveryStatus(record, current) {
+  if (
+    record.status === "accepted" ||
+    record.status === "restored" ||
+    record.status === "resolved"
+  )
+    return record.status;
+  if (sameConfig(current, record.after)) return "Awaiting your verification";
+  if (sameConfig(current, record.before))
+    return "Original configuration present";
+  return current
+    ? "Review required · dashboard differs"
+    : "Review required · dashboard unavailable";
+}
+async function configFingerprint(config) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(config)),
+  );
+  return Array.from(new Uint8Array(bytes), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 async function changeDashboard(
   hass,
   target,
@@ -936,9 +1190,11 @@ async function changeDashboard(
   after,
   description,
   undoId,
+  details = {},
 ) {
   const history = await dashboardHistory(hass, true);
   const path = target.url_path;
+  if (history.needsSealing) throw Error("Encrypt existing backups first.");
   if (
     !history.targets.some((t) => t.id === target.id && t.url_path === path) ||
     !sameConfig(await history.read(path), before)
@@ -958,6 +1214,19 @@ async function changeDashboard(
     before,
     after,
     status: "pending",
+    operation: details.operation || description.split(" · ")[0],
+    barId: details.barId || null,
+    views:
+      details.views ||
+      before.views.flatMap((view, index) =>
+        sameConfig(view, after.views[index])
+          ? []
+          : [view.path ?? view.title ?? String(index)],
+      ),
+    version: VERSION,
+    protected: false,
+    beforeFingerprint: await configFingerprint(before),
+    afterFingerprint: await configFingerprint(after),
     undoId: undoId || null,
   };
   history.records.unshift(record);
@@ -969,9 +1238,32 @@ async function changeDashboard(
     !sameConfig(await check.read(path), before)
   )
     throw Error("Backup or dashboard changed. Target left unchanged.");
-  await check.save(path, after);
+  try {
+    await check.save(path, after);
+  } catch (error) {
+    // Reconcile uncertain requests without replacing an unrecognized live configuration.
+    const current = await check.read(path).catch(() => null);
+    if (!sameConfig(current, after)) {
+      throw Error(
+        sameConfig(current, before)
+          ? "Installation failed. Original configuration is present."
+          : "Installation could not be verified. Inspect the protected backup before restoring.",
+      );
+    }
+  }
+  await updateRecovery(hass, record.id, (entry) => {
+    entry.verified = true;
+  });
+  return record.id;
 }
-async function acceptDashboard(hass, id) {
+async function updateRecovery(hass, id, update) {
+  const history = await dashboardHistory(hass),
+    index = history.records.findIndex((r) => r.id === id);
+  if (index < 0) throw Error("Backup no longer exists.");
+  update(history.records[index], history.records, index);
+  await history.commit();
+}
+async function acceptDashboard(hass, id, retention = 5) {
   const history = await dashboardHistory(hass),
     record = history.records.find((r) => r.id === id);
   if (
@@ -985,16 +1277,24 @@ async function acceptDashboard(hass, id) {
   record.status = "accepted";
   const undone = history.records.find((r) => r.id === record.undoId);
   if (undone) undone.status = "restored";
-  let count = 0;
-  for (let i = 0; i < history.records.length; i++) {
-    const row = history.records[i];
-    if (
+  const needed = new Set(
+    history.records
+      .filter((row) => row.status === "pending")
+      .map((row) => row.undoId),
+  );
+  const eligible = history.records.filter(
+    (row) =>
       row.target.id === record.target.id &&
-      row.status !== "pending" &&
-      ++count > 5
-    )
-      history.records.splice(i--, 1);
-  }
+      row.id !== id &&
+      ["accepted", "restored", "resolved"].includes(row.status) &&
+      !row.protected &&
+      !needed.has(row.id),
+  );
+  const count =
+    Math.max(1, Math.min(50, Number(retention) || 5)) -
+    (record.protected || needed.has(id) ? 0 : 1);
+  for (const old of eligible.slice(count))
+    history.records.splice(history.records.indexOf(old), 1);
   await history.commit();
 }
 
@@ -1287,7 +1587,10 @@ function styleBar(b, o, dark, fixed, hidden) {
     2 * o.padding +
     o.borderLeft +
     o.borderRight;
-  const timing = (hidden ? o.hideMs : o.showMs) + "ms " + o.easing;
+  const timing =
+    (hidden ? o.hideMs : o.showMs) +
+    "ms " +
+    ((hidden ? o.hideEasing : o.showEasing) || o.easing);
   const blur = "blur(" + o.blur + "px)";
   Object.assign(b.style, {
     boxSizing: "border-box",
@@ -1372,7 +1675,7 @@ function buttonStyle(b, o, dark, state, sel, states = {}) {
       !o.items.some((x) => Number.isFinite(x.buttonWeight)))
       ? "0 1 auto"
       : weight + " 1 0px";
-  return `${sel}{${placementCSS(b, manual)}box-sizing:border-box!important;display:flex;align-items:center;justify-content:center;
+  return `${sel}{${placementCSS(b, manual)}--fnb-half-button:${Math.max(32, height * weight) / 2}px;box-sizing:border-box!important;display:flex;align-items:center;justify-content:center;
  width:${manual ? Math.max(32, height * weight) + "px" : o.buttonWidth > 0 ? clamp(o.buttonWidth, 28, 180, 40) + "px" : "auto"}!important;min-width:${manual ? 32 : Math.min(36, height)}px!important;max-width:none!important;flex:${flex}!important;height:${height}px!important;min-height:0!important;
  padding:0 ${clamp(b.buttonPadding, 0, 30, o.buttonPadding)}px!important;
  background:${bg}!important;color:${icon}!important;opacity:${state === "unavailable" ? 0.5 : 1}!important;
@@ -1612,6 +1915,13 @@ class FloatingNavBar extends HTMLElement {
     return { profile: "top" };
   }
 }
+const speedPatterns = [
+  ["linear", "Constant speed"],
+  ["ease-in", "Slow start, fast finish"],
+  ["ease-out", "Fast start, slow finish"],
+  ["ease-in-out", "Slow start and finish"],
+  ["ease", "Smooth, natural motion"],
+];
 const FIELD_GROUPS = {
   appearance: [
     ["width", "Max width (px)"],
@@ -1637,7 +1947,8 @@ const FIELD_GROUPS = {
     ["showMs", "Return duration (ms)"],
     ["idleMs", "Idle delay (ms)"],
     ["slidePx", "Slide distance (px)"],
-    ["easing", "Easing"],
+    ["hideEasing", "Hide speed pattern"],
+    ["showEasing", "Return speed pattern"],
     ["slideDirection", "Slide direction"],
   ],
 };
@@ -1679,6 +1990,7 @@ const motionKeys = [
   "hiddenOpacity",
   "scrollThreshold",
   "thresholdMode",
+  "easing",
   "hideOnScroll",
   ...FIELD_GROUPS.motion.map(([k]) => k),
 ];
@@ -1819,6 +2131,14 @@ function applyOriginal(draft, id, key, screen) {
   }
 }
 const help = [
+  [
+    /speed pattern/i,
+    "Changes acceleration within the transition. Duration sets how long the transition takes.",
+  ],
+  [
+    /Manual horizontal position/,
+    "Percent of the usable horizontal travel. 0% is the left edge, 50% the center and 100% the right edge. Check the preview for overlapping buttons.",
+  ],
   [
     /Scroll measurement/,
     "Original Motion hides when a single scroll event exceeds the threshold. Accumulated movement adds small steps in one direction.",
@@ -2717,7 +3037,9 @@ button:hover{border-color:var(--accent)}button:disabled,input:disabled,select:di
 .segments.sub{margin-bottom:6px}
 .block{margin:6px 0;border:1px solid var(--line);border-radius:12px;padding:0 12px}
 .block[open]{padding-bottom:9px}
-.block .block{border:0;border-top:1px solid var(--line);border-radius:0;margin:4px 0 0;padding:0}
+.block .block{margin-inline-start:clamp(6px,1.4vw,14px);padding-inline-start:8px;border-inline-start:1px solid var(--line)}
+.pattern-demo{padding:8px}.pattern-track{position:relative;height:14px;border-bottom:1px solid var(--line);margin:2px 0 8px}.pattern-track i{position:absolute;width:10px;height:10px;border-radius:100%;background:var(--accent)}
+.block .block{border-radius:0;margin-block:4px 0;border-top:1px solid var(--line)}
 summary{min-height:calc(var(--touch) + 4px);font-weight:600;list-style:none;line-height:1.3;padding:2px 0;overflow-wrap:anywhere;gap:5px}
 summary::-webkit-details-marker{display:none}
 summary:before{content:"";width:7px;height:7px;flex:none;border-right:2px solid var(--quiet);border-bottom:2px solid var(--quiet);transform:rotate(-45deg);margin:0 8px 0 2px}
@@ -3225,8 +3547,8 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             ? ["auto", "up", "down"]
             : k === "align"
               ? ["left", "center", "right"]
-              : k === "easing"
-                ? ["linear", "ease", "ease-in", "ease-out", "ease-in-out"]
+              : ["hideEasing", "showEasing"].includes(k)
+                ? speedPatterns
                 : k === "position"
                   ? ["top", "bottom", "inline"]
                   : k === "widthMode"
@@ -3522,7 +3844,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         resets[k]?.();
       };
       const actionReset = (p, k, label, value) => {
-        if (inherited)
+        if (inherited && (!library || Object.hasOwn(DEFAULTS.buttons, id)))
           resets[k] = reset(
             p,
             label,
@@ -3627,7 +3949,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       };
       const policy = field(
         vis,
-        "Show this button",
+        "Show button when",
         cur.visibleWhen ? "when" : "always",
         (v) => {
           this._conditionCache ??= new Map();
@@ -3828,20 +4150,23 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         });
       }
 
-      groupReset(
-        actions,
-        library ? "Reset library actions" : "Reset all placement actions",
-        context +
-          (library
-            ? " · All linked placements without exceptions will follow factory actions."
-            : " · Tap, hold and double tap will follow the parent placement or Button Library."),
-        () =>
-          replaceKeys(local, {}, [
-            "tap_action",
-            "hold_action",
-            "double_tap_action",
-          ]),
-      );
+      if (!library || Object.hasOwn(DEFAULTS.buttons, id))
+        groupReset(
+          actions,
+          library
+            ? "Restore factory button actions"
+            : "Reset all actions to Button Library defaults",
+          context +
+            (library
+              ? " · All linked placements without exceptions will follow factory actions."
+              : " · Tap, hold and double tap will follow the parent placement or Button Library."),
+          () =>
+            replaceKeys(local, {}, [
+              "tap_action",
+              "hold_action",
+              "double_tap_action",
+            ]),
+        );
     };
     const catalogNow = () => catalog(this.draft);
     const barIds = Object.keys(this.draft.bars);
@@ -3891,7 +4216,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       if (this.editorMode || !this._hass?.user?.is_admin) return;
       const section = block(
         parent,
-        barId ? "Install or manage dashboard cards" : "Dashboard recovery",
+        barId ? "Dashboard Installations" : "Dashboard Backup Library",
       );
       const message = el(
         "p",
@@ -3907,10 +4232,49 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           await task();
         } catch (e) {
           message.textContent =
-            e.message + " Check Dashboard recovery for pending backups.";
+            e.message + " Check Dashboard Backup Library for pending backups.";
         } finally {
           this._working = false;
         }
+      };
+      const unlock = el("form", section);
+      const label = el("label", unlock, "Dashboard recovery passphrase");
+      const secret = el("input", label);
+      secret.type = "password";
+      secret.autocomplete = "off";
+      secret.minLength = 16;
+      secret.required = true;
+      const unlockButton = el("button", unlock, "Unlock dashboard backups");
+      unlockButton.type = "submit";
+      unlock.hidden = vaultKeys.has(hass.connection || hass);
+      el(
+        "p",
+        unlock,
+        "Choose a passphrase on first use and keep it somewhere safe. Use the same passphrase on every device. Dashboard backups cannot be recovered without it.",
+      );
+      unlock.onsubmit = (event) => {
+        event.preventDefault();
+        const phrase = secret.value;
+        secret.value = "";
+        run(async () => {
+          await unlockVault(hass, phrase);
+          const history = await dashboardHistory(hass);
+          if (history.needsSealing) {
+            ask(
+              "Encrypt existing dashboard backups",
+              "Save the complete recovery history using your passphrase.",
+              () =>
+                run(async () => {
+                  await history.commit();
+                  unlock.hidden = true;
+                  await load();
+                }),
+            );
+          } else {
+            unlock.hidden = true;
+            await load();
+          }
+        });
       };
       const ready = () => {
         if (!this.isConnected || this._hass?.user?.id !== hass.user.id)
@@ -3918,7 +4282,14 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         if (this._dirty || this._saving || this._binding)
           throw Error("Save or discard the settings draft first.");
       };
-      const execute = async (target, before, after, description, undoId) => {
+      const execute = async (
+        target,
+        before,
+        after,
+        description,
+        undoId,
+        details,
+      ) => {
         ready();
         if (barId && !undoId) {
           const cards = findSettingsCards(
@@ -3932,10 +4303,18 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             throw Error("Reload saved bars before installing.");
         }
         message.textContent = "Backing up and verifying…";
-        await changeDashboard(hass, target, before, after, description, undoId);
+        await changeDashboard(
+          hass,
+          target,
+          before,
+          after,
+          description,
+          undoId,
+          details,
+        );
         area.replaceChildren();
         message.textContent =
-          "Saved and verified. Open the dashboard and check it, then accept or restore under Backup & Restore → Dashboard recovery.";
+          "Awaiting your verification. Inspect the dashboard, then accept or recover it under Backup & Restore.";
         el("a", area, "Open dashboard").href =
           "/" + encodeURIComponent(target.url_path);
       };
@@ -3943,22 +4322,137 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         ready();
         area.replaceChildren();
         const history = await dashboardHistory(hass);
+        if (history.needsSealing)
+          throw Error("Unlock and encrypt existing backups before continuing.");
         message.textContent =
           "A complete backup is verified before each write. Changes remain pending until you review them.";
         const targets = history.targets.filter((t) => t.url_path !== this.path);
         if (!barId) {
           if (!history.records.length)
             el("p", area, "No dashboard backups yet.");
+          const filter = field(
+            area,
+            "Filter dashboard backups",
+            "",
+            () => {},
+            null,
+            null,
+            true,
+          );
+          filter.addEventListener("input", () => {
+            for (const group of area.querySelectorAll("[data-backup]"))
+              group.hidden = !group.dataset.backup
+                .toLowerCase()
+                .includes(filter.value.toLowerCase());
+          });
           for (const record of history.records) {
             const target = targets.find((t) => t.id === record.target.id);
             const title =
               record.target.title +
               " · " +
-              record.status +
+              recoveryStatus(
+                record,
+                target
+                  ? await history.read(target.url_path).catch(() => null)
+                  : null,
+              ) +
               " · " +
               new Date(record.date).toLocaleString();
             const group = block(area, title);
+            group.dataset.backup =
+              title + " " + record.description + " " + (record.barId || "");
             el("p", group, record.description);
+            const menu = block(group, "Backup actions");
+            const detail = block(
+              menu,
+              "Backup details and original configuration",
+            );
+            el(
+              "p",
+              detail,
+              [
+                record.id,
+                record.version,
+                record.operation,
+                record.barId,
+                record.views?.join(", "),
+                record.beforeFingerprint,
+                record.afterFingerprint,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            );
+            el(
+              "p",
+              detail,
+              record.protected || record.status === "pending"
+                ? "Protected"
+                : "Eligible for retention cleanup",
+            );
+            const original = el("textarea", detail);
+            original.readOnly = true;
+            original.rows = 6;
+            detail.addEventListener("toggle", () => {
+              if (detail.open)
+                original.value = JSON.stringify(record.before, null, 2);
+            });
+            for (const format of ["JSON", "YAML"])
+              button(menu, "Download " + format, () => {
+                // JSON is also valid YAML 1.2 and preserves all scalar types.
+                const url = URL.createObjectURL(
+                  new Blob([JSON.stringify(record.before, null, 2)], {
+                    type: "text/plain",
+                  }),
+                );
+                const link = el("a", null);
+                link.href = url;
+                link.download =
+                  "dashboard-" + record.id + "." + format.toLowerCase();
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              });
+            const manage = (title, message, update) =>
+              button(menu, title, () =>
+                ask(title, message, () =>
+                  run(async () => {
+                    ready();
+                    await updateRecovery(hass, record.id, update);
+                    await load();
+                  }),
+                ),
+              );
+            manage(
+              record.protected ? "Remove protection" : "Protect backup",
+              "Change manual retention for this backup. Unresolved transactions remain protected.",
+              (entry) => {
+                entry.protected = !entry.protected;
+              },
+            );
+            if (record.status === "pending")
+              manage(
+                "Resolve without accepting",
+                "Close this recovery record without accepting an installation. The backup becomes eligible for retention cleanup.",
+                (entry) => {
+                  entry.status = "resolved";
+                },
+              );
+            if (!record.protected && record.status !== "pending")
+              manage(
+                "Delete backup",
+                "Permanently remove this dashboard recovery copy.",
+                (entry, records, index) => {
+                  if (
+                    entry.protected ||
+                    entry.status === "pending" ||
+                    records.some(
+                      (row) =>
+                        row.status === "pending" && row.undoId === entry.id,
+                    )
+                  )
+                    throw Error("This backup is protected.");
+                  records.splice(index, 1);
+                },
+              );
             if (!target) {
               el("p", group, "Original target unavailable.");
               continue;
@@ -3966,43 +4460,48 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             el("a", group, "Open dashboard").href =
               "/" + encodeURIComponent(target.url_path);
             if (record.status === "pending")
-              button(group, "Accept result", () =>
+              button(menu, "Accept result", () =>
                 ask(
                   "Accept dashboard",
                   title +
-                    ". Confirm you reviewed the dashboard. Keep the latest five reviewed copies and all pending copies.",
+                    ". Confirm you reviewed the dashboard. Apply the configured retention policy to reviewed backups. Protected and pending backups are retained.",
                   () =>
                     run(async () => {
                       ready();
-                      await acceptDashboard(hass, record.id);
+                      await acceptDashboard(
+                        hass,
+                        record.id,
+                        dft.dashboardRetention ?? 5,
+                      );
                       await load();
                     }),
                 ),
               );
             for (const undo of [true, false])
               button(
-                group,
+                menu,
                 undo ? "Undo change" : "Restore full dashboard",
                 () =>
                   run(async () => {
                     const current = await history.read(target.url_path);
-                    if (undo && !sameConfig(current, record.after))
-                      throw Error(
-                        "Other changes detected. Automatic undo blocked.",
-                      );
-                    if (sameConfig(current, record.before))
+                    const restored = undo
+                      ? surgicalUndo(record.before, record.after, current)
+                      : record.before;
+                    if (sameConfig(current, restored))
                       throw Error("This backup already matches the dashboard.");
                     ask(
                       undo ? "Undo change" : "Restore full dashboard",
                       title +
-                        ". Back up the current dashboard and replace it with the complete earlier copy. Later edits will be removed.",
+                        (undo
+                          ? ". Reverse the recorded card changes after backing up the current dashboard."
+                          : ". Back up the current dashboard and replace it with the complete earlier copy. Later edits will be removed."),
                       () =>
                         run(() =>
                           execute(
                             target,
                             current,
-                            record.before,
-                            "Restore " + record.date,
+                            restored,
+                            (undo ? "Undo " : "Restore ") + record.date,
                             record.id,
                           ),
                         ),
@@ -4017,6 +4516,293 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           el("p", area, "No eligible target dashboards found.");
           return;
         }
+        const card = {
+          type: "custom:floating-nav-bar",
+          bar_id: barId,
+          settings_dashboard: this.path,
+        };
+        const savedPath = (existing) =>
+          existing.settings_dashboard || "floating-nav-settings";
+        const selected = (existing) =>
+          savedPath(existing) === this.path &&
+          (existing.bar_id ?? existing.profile ?? "top") === barId;
+        const position = barPlacement(dft, barId);
+        const bulk = block(area, "Install on Dashboard");
+        const groups = el("div", bulk);
+        const inventory = block(area, "Existing installations");
+        const candidates = [];
+        const inspections = await Promise.all(
+          targets.map(async (t) => {
+            try {
+              return [t, await history.read(t.url_path)];
+            } catch {
+              return [t, null];
+            }
+          }),
+        );
+        for (const t of history.rows.filter((t) => t.mode !== "storage"))
+          el(
+            "p",
+            bulk,
+            t.title + " · Use Copy YAML for YAML or read-only dashboards.",
+          );
+        for (const [target, before] of inspections) {
+          if (
+            !Array.isArray(before?.views) ||
+            before.strategy ||
+            findSettingsCards(before).length
+          ) {
+            el(
+              "p",
+              bulk,
+              target.title + " · Unsupported or unavailable. Use Copy YAML.",
+            );
+            continue;
+          }
+          const panel = block(groups, target.title);
+          const entries = [];
+          before.views.forEach((view, index) => {
+            const name = view.title || view.path || "View " + (index + 1);
+            const url =
+              "/" +
+              encodeURIComponent(target.url_path) +
+              "/" +
+              encodeURIComponent(view.path ?? index);
+            const found = [];
+            dashboardCards(view, (existing, path) =>
+              found.push({ existing, path }),
+            );
+            if (found.length) {
+              const list = block(inventory, target.title + " · " + name);
+              el("a", list, "Open view").href = url;
+              for (const { existing, path } of found) {
+                const key = existing.bar_id ?? existing.profile ?? "top";
+                const same = savedPath(existing) === this.path;
+                const matching = history.records.find(
+                  (r) => r.target.id === target.id && r.barId === key,
+                );
+                el(
+                  "p",
+                  list,
+                  (same ? dft.bars[key]?.name || key : key) +
+                    " · " +
+                    (same
+                      ? resolve(dft, existing, 390).position
+                      : "another settings dashboard") +
+                    " · " +
+                    (matching
+                      ? recoveryStatus(matching, before)
+                      : "Found in saved configuration"),
+                );
+                if (!selected(existing)) continue;
+                button(list, "Remove installation", () =>
+                  ask(
+                    "Remove installation",
+                    target.title +
+                      " · " +
+                      name +
+                      ". Save a complete backup and remove this card.",
+                    () =>
+                      run(() => {
+                        const after = clone(before);
+                        const parent = path
+                          .slice(0, -1)
+                          .reduce((value, k) => value[k], after.views[index]);
+                        if (!Array.isArray(parent))
+                          throw Error(
+                            "This wrapper requires manual YAML editing.",
+                          );
+                        parent.splice(path.at(-1), 1);
+                        return execute(
+                          target,
+                          before,
+                          after,
+                          "Remove · " + name,
+                          null,
+                          { barId },
+                        );
+                      }),
+                    { danger: true },
+                  ),
+                );
+              }
+            }
+            const available = cardGroups(view);
+            if (!available.length) {
+              el(
+                "p",
+                panel,
+                name + " · Unsupported card layout. Use Copy YAML.",
+              );
+              return;
+            }
+            const layout = block(panel, name + " · " + position);
+            const choice = field(
+              layout,
+              "Operation",
+              "skip",
+              () => {},
+              [
+                ["skip", "Skip"],
+                ["install", found.length ? "Install another copy" : "Install"],
+                ...(found.some(({ path }) => path.length > 0)
+                  ? [["replace", "Replace one existing bar"]]
+                  : []),
+              ],
+              null,
+              true,
+            );
+            const existingPicker = found.length
+              ? field(
+                  layout,
+                  "Existing card to replace",
+                  "0",
+                  () => {},
+                  found.map(({ existing, path }, i) => [
+                    String(i),
+                    (existing.bar_id ?? existing.profile ?? "top") +
+                      " · " +
+                      path.join(" / "),
+                  ]),
+                  null,
+                  true,
+                )
+              : null;
+            const locations = available.flatMap(
+              ({ cards, index: section }, groupIndex) => {
+                const label =
+                  section == null ? "View" : "Section " + (section + 1);
+                return Array.from({ length: cards.length + 1 }, (_, i) => [
+                  groupIndex + ":" + i,
+                  label +
+                    " · " +
+                    (i === cards.length ? "Append" : "Before card " + (i + 1)),
+                ]);
+              },
+            );
+            const insert = field(
+              layout,
+              "Inline location",
+              locations[0][0],
+              () => {},
+              locations,
+              null,
+              true,
+            );
+            insert.closest(".field").hidden = position !== "inline";
+            const legacy = JSON.stringify(view).includes(
+              '"custom:bubble-card"',
+            );
+            if (legacy)
+              el(
+                "p",
+                layout,
+                "Bubble Card content is present. Check for legacy navigation before installing.",
+              );
+            entries.push({
+              index,
+              name,
+              url,
+              choice,
+              existingPicker,
+              found,
+              insert,
+            });
+          });
+          if (entries.length)
+            button(panel, "Select all eligible views", () => {
+              for (const e of entries)
+                e.choice.value = e.found.length ? "skip" : "install";
+            });
+          candidates.push({ target, before, entries });
+        }
+        button(
+          bulk,
+          "Review dashboard changes",
+          () =>
+            run(async () => {
+              ready();
+              const changes = [];
+              for (const { target, before, entries } of candidates) {
+                const after = clone(before),
+                  summary = [],
+                  views = [];
+                for (const entry of entries) {
+                  const { index, name, choice, found, existingPicker, insert } =
+                    entry;
+                  const view = after.views[index];
+                  if (choice.value === "skip") continue;
+                  if (choice.value === "replace") {
+                    const match = found[Number(existingPicker?.value)];
+                    if (!match?.path.length)
+                      throw Error("Choose an eligible existing card.");
+                    const parent = match.path
+                      .slice(0, -1)
+                      .reduce((value, key) => value[key], view);
+                    const key = match.path.at(-1);
+                    parent[key] = { ...parent[key], ...card };
+                  } else {
+                    const groups = cardGroups(view);
+                    if (position === "inline") {
+                      const [group, index] = insert.value
+                        .split(":")
+                        .map(Number);
+                      groups[group].cards.splice(index, 0, card);
+                    } else if (position === "top")
+                      groups[0].cards.unshift(card);
+                    else groups.at(-1).cards.push(card);
+                  }
+                  views.push(view.path ?? name);
+                  summary.push(
+                    name +
+                      " · " +
+                      (choice.value === "replace"
+                        ? "Replace"
+                        : found.length
+                          ? "Install duplicate"
+                          : "Install") +
+                      " · " +
+                      position,
+                  );
+                }
+                if (summary.length)
+                  changes.push({ target, before, after, summary, views });
+              }
+              if (!changes.length)
+                throw Error("Select at least one view operation.");
+              ask(
+                "Apply dashboard changes",
+                changes
+                  .map((c) => c.target.title + "\n" + c.summary.join("\n"))
+                  .join("\n\n") +
+                  "\n\nOther views stay as they are. Each dashboard gets its own verified backup.",
+                () =>
+                  run(async () => {
+                    const results = [];
+                    for (const c of changes) {
+                      try {
+                        await execute(
+                          c.target,
+                          c.before,
+                          c.after,
+                          "Bulk installation",
+                          null,
+                          { barId, views: c.views },
+                        );
+                        results.push(
+                          c.target.title + " · Awaiting your verification",
+                        );
+                      } catch (e) {
+                        results.push(c.target.title + " · " + e.message);
+                      }
+                    }
+                    message.textContent = results.join("\n");
+                  }),
+              );
+            }),
+          "primary",
+        );
+
         const targetSelect = field(
           area,
           "Target dashboard",
@@ -4062,6 +4848,17 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
                 const box = block(plans, label);
                 const plan = (op, index) => {
                   if (target.id !== targetSelect.value) return;
+                  if (op === "Install") {
+                    let duplicate = false;
+                    dashboardCards(view, () => {
+                      duplicate = true;
+                    });
+                    if (duplicate) {
+                      message.textContent =
+                        "Use Install on Dashboard to explicitly request another copy.";
+                      return;
+                    }
+                  }
                   const after = clone(before),
                     v = after.views[i],
                     cards = sections ? v.sections[j].cards : v.cards;
@@ -4373,17 +5170,57 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           button(
             menu,
             "Delete",
-            () =>
+            async () => {
+              const hass = this._hass;
+              const matches = await Promise.all(
+                (hass?.user?.is_admin ? await listDashboards(hass) : [])
+                  .filter(
+                    (t) => t.mode === "storage" && t.url_path !== vaultPath,
+                  )
+                  .map(async (target) => {
+                    try {
+                      const config = await hass.callWS(
+                        dashboardRequest(target.url_path),
+                      );
+                      const matches = [];
+                      config.views?.forEach((view, i) =>
+                        dashboardCards(view, (existing) => {
+                          if (
+                            (existing.settings_dashboard ||
+                              "floating-nav-settings") === this.path &&
+                            (existing.bar_id ?? existing.profile ?? "top") ===
+                              id
+                          )
+                            matches.push(
+                              target.title +
+                                " / " +
+                                (view.title || view.path || i + 1),
+                            );
+                        }),
+                      );
+                      return matches;
+                    } catch {
+                      return [];
+                    }
+                  }),
+              );
+              const references = [...new Set(matches.flat())];
+              if (!menu.isConnected) return;
               ask(
                 "Delete bar",
                 name +
-                  " will be removed after saving. Installed cards referencing it will stop resolving.",
+                  " will be removed after saving. Installed cards referencing it will stop resolving." +
+                  (references.length
+                    ? " Manage these cards under Dashboard Installations first: " +
+                      references.join(", ")
+                    : " No accessible matching installations were found."),
                 () => {
                   delete dft.bars[id];
                   changed();
                 },
                 { danger: true },
-              ),
+              );
+            },
             "danger",
           );
           const copy = async () => {
@@ -4479,8 +5316,21 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           changed();
         };
         const cats = catalogNow();
+        const anchors = new Map();
+        const updateAnchors = () => {
+          const active =
+            (local.distribution ?? effective.distribution ?? "space-evenly") ===
+            "manual";
+          for (const area of anchors.values()) area.hidden = !active;
+        };
+        pair
+          .querySelector('select[aria-label="Button distribution"]')
+          .addEventListener("change", updateAnchors);
         positions.forEach(({ key, id: pid }, i) => {
           const r = row(order);
+          const icon = el("ha-icon", r);
+          icon.icon = cats[key]?.icon;
+
           el("span", r, cats[key]?.name || key, "grow");
           for (const [delta, icon] of [
             [-1, "up"],
@@ -4511,6 +5361,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             ),
           );
           iconButton(remove, "mdi:minus-circle-outline");
+          anchors.set(pid, el("div", order));
         });
         const r = row(order),
           select = el("select", r);
@@ -4520,6 +5371,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           arrange([...positions, { key: select.value, id: newId() }]),
         ).disabled = !select.options.length;
         const details = block(body, "Individual button placements");
+        updateAnchors();
         positions.forEach(({ key, id: pid }, i) => {
           const shared = cats[key];
           if (!shared) return;
@@ -4540,6 +5392,25 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             ? "parent placement or Button Library"
             : "Button Library and bar defaults";
           const here = context + " · " + title;
+          const icon = el("ha-icon", panel.querySelector("summary"));
+          icon.icon = shared.icon;
+          fields(
+            anchors.get(pid),
+            "Position · " + title,
+            props,
+            inherited,
+            [
+              [
+                "anchorPercent",
+                "Manual horizontal position (%)",
+                (100 * (i + 0.5)) / positions.length,
+              ],
+            ],
+            origin,
+            here,
+            connect,
+            true,
+          );
           fields(
             panel,
             "Placement",
@@ -4551,11 +5422,6 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               ["spaceAfter", "Space after (px)", 0],
               ["offsetX", "Horizontal adjustment (px)", 0],
               ["offsetY", "Vertical adjustment (px)", 0],
-              [
-                "anchorPercent",
-                "Manual horizontal position (%)",
-                (100 * (i + 0.5)) / positions.length,
-              ],
             ],
             origin,
             here,
@@ -4945,35 +5811,72 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           "Registry association · " + (cur.entityRegistryId || "None"),
           "muted",
         );
-        const highlight = field(
-          basics,
-          "Highlight button when",
-          cur.activeState || "on",
-          (v) => write("activeState", v),
-        );
-        const states = el("datalist", basics);
-        highlight.setAttribute("list", (states.id = newId()));
         const entity = this._hass?.states?.[cur.entity];
-        for (const v of new Set(
-          [
-            entity?.state,
-            ...(entity?.attributes?.options || []),
-            "on",
-            "off",
-            "open",
-            "closed",
-            "playing",
-            "paused",
-            "home",
-            "not_home",
-          ].filter(Boolean),
-        )) {
+        if (cur.entity) {
+          const domain = cur.entity.split(".")[0];
+          const known = {
+            binary_sensor: ["on", "off"],
+            switch: ["on", "off"],
+            light: ["on", "off"],
+            lock: ["locked", "unlocked", "locking", "unlocking", "jammed"],
+            cover: ["open", "closed", "opening", "closing"],
+            media_player: ["off", "on", "idle", "playing", "paused", "standby"],
+            person: ["home", "not_home"],
+            climate: [
+              "off",
+              "heat",
+              "cool",
+              "heat_cool",
+              "auto",
+              "dry",
+              "fan_only",
+            ],
+          };
+          const value = cur.activeState || "on";
+          const options = [
+            ...new Set(
+              [
+                entity?.state,
+                ...(entity?.attributes?.options || []),
+                ...(entity?.attributes?.hvac_modes || []),
+                ...(known[domain] || []),
+                value,
+              ].filter(Boolean),
+            ),
+          ];
+          const custom = el("div", basics);
+          custom.hidden = true;
+          field(custom, "Custom highlight state", value, (v) =>
+            write("activeState", v),
+          );
+          field(
+            basics,
+            "Highlight button when",
+            value,
+            (v) => {
+              custom.hidden = v !== "";
+              if (v) write("activeState", v);
+            },
+            [
+              ...options.map((v) => [
+                v,
+                this._hass?.formatEntityState?.(
+                  entity || { entity_id: cur.entity, attributes: {} },
+                  v,
+                ) || v,
+              ]),
+              ["", "Custom state…"],
+            ],
+            null,
+            true,
+          );
+          basics.append(custom);
+        } else
           el(
-            "option",
-            states,
-            (entity && this._hass.formatEntityState?.(entity, v)) || v,
-          ).value = v;
-        }
+            "p",
+            basics,
+            "Choose an entity to set when the button uses its active appearance.",
+          );
         field(basics, "Spin when active", cur.spinWhenActive ?? false, (v) =>
           write("spinWhenActive", v),
         );
@@ -5125,6 +6028,27 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         );
       }
       explain();
+      const retention = field(
+        body,
+        "Reviewed dashboard backups to retain",
+        dft.dashboardRetention ?? 5,
+        (v) => {
+          if (!Number.isInteger(v) || v < 1 || v > 50) {
+            retention.sync(dft.dashboardRetention ?? 5);
+            return;
+          }
+          dft.dashboardRetention = v;
+          this.dirty();
+        },
+        null,
+        null,
+        true,
+      );
+      info(
+        retention.closest(".field").querySelector(".heading"),
+        "Dashboard backup retention",
+        "Choose 1–50 eligible reviewed copies per dashboard. Pending and protected backups are retained.",
+      );
       groupReset(
         body,
         "Restore screen defaults",
@@ -5313,7 +6237,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         n.tagName === "SELECT"
           ? this._tab === "appearance"
             ? "Source screen"
-            : "Add shared button"
+            : "Add button"
           : "Configuration JSON or backup file";
       n.setAttribute("aria-label", title);
       const parent = n.closest("details");
@@ -5378,6 +6302,28 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
   }
 
   motionLab({ body, field, button, el, dock }) {
+    const demo = el("details", body);
+    el("summary", demo, "Compare animation speed patterns");
+    demo.className = "pattern-demo";
+    const markers = speedPatterns.map(([pattern, label]) => {
+      const line = el("div", demo);
+      el("span", line, label);
+      const track = el("div", line, undefined, "pattern-track");
+      const marker = el("i", track);
+      return [marker, pattern];
+    });
+    button(demo, "Play comparison", () => {
+      for (const [marker, pattern] of markers) {
+        marker.getAnimations().forEach((a) => a.cancel());
+        marker.animate([{ left: "0%" }, { left: "calc(100% - 10px)" }], {
+          duration: matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? 0
+            : 1000,
+          easing: pattern,
+          fill: "forwards",
+        });
+      }
+    });
     const controls = body.querySelector(".quick");
     field(
       controls,

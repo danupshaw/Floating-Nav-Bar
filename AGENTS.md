@@ -43,3 +43,9 @@ Keep the Button Library independent of bar selection. Edit authoritative library
 ## Original Collection and safe installation
 
 Publish the approved portable visual and motion values only. Keep original dashboard files, personal actions, private paths, registry IDs and backups outside the repository. Preserve existing settings, including the legacy empty settings object. New cards use the explicit original starter. Keep appearance and motion independently previewable, confirm application and restoration, and retain the shared scroll engine. Require a complete verified private backup and a conflict check before every managed target write, including restoration. Retain unresolved history across clients and never include it in shared settings exports.
+
+## Dashboard recovery and editing standards
+
+Encrypt durable dashboard recovery snapshots before saving them. Require a secure browser context and use native authentication and dashboard APIs. Verify the backup, target identity and original configuration before writing. Reconcile interrupted operations against readback. Keep unresolved and manually protected copies. Confirm acceptance after the user reviews rendering.
+
+Indent child sections and start new item editors collapsed. Keep search inside its selector. Use compact menus for secondary actions. Use user-facing terminology for motion and state. Preserve editing context and unsaved drafts through foregrounding and reconnection. Use confirmations for consequential changes.
