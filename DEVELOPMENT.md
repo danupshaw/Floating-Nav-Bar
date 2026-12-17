@@ -49,3 +49,15 @@ Cross-checked the repeating top and bottom styling across five archived source c
 Run the browser suite with PREVIOUS_REF=043fba6. The simulated storage fixture exercises encrypted persistence, wrong-passphrase rejection, another browser connection, blocked backup writes, conflict detection, installation, replacement, removal, bulk writes, Panel skipping, and surgical undo. The JavaScript and Bubble Card DOM run in Chromium. Verify live HA storage, native elements, backup access, rendering and physical iOS resume separately.
 
 Use the authenticated Home Assistant dashboard API. The dashboard configuration read endpoint must be treated as readable independently of sidebar visibility. Store only encrypted recovery records in the recovery dashboard after conversion. The passphrase and derived key belong in memory. Never commit dashboard exports or test with production modifications.
+
+## 0.4.0 validation
+
+Reviewed shared standards v1.2.0 at `d2a3f15731791c725a9f1c1d078af0e43a4b930a`. The project baseline is `130218e841e46533e758f17839c34b0c512b4afd`, with v0.3.1 as the upgrade fixture. Replay the Chromium suite with Bubble Card v3.4.3 and either `PREVIOUS_REF=v0.3.1` or `PREVIOUS_JS` pointing to the exact published baseline. WebSocket storage and native HA selector events are simulated. Test the actual mounted selectors and iOS foreground resume separately.
+
+Presets are additive to schema 2. Built-ins are generated independently of user storage. A user preset captures one category and can include per-screen values. Configure applies by stable button identity and remaps placement references for copies. Missing Button Library entries block application. The legacy original fill correction matches original profile geometry and untouched starter definitions at resolution time, preserving explicit user and placement fills.
+
+Security verification runs the external Semgrep JavaScript rules against the distributable. Dashboard writes and encrypted recovery remain under their existing authenticated, verified Backup Library path. Use only disposable dashboard fixtures for regression testing.
+
+Release checks used 119 resolver assertions and the Chromium workflow against the v0.3.1 configuration fixture. The added browser coverage verifies preset confirmation, category isolation, save/reload and restoration, independent placement references, repeat cancellation, and manual anchors in the preview and mounted Bubble Card. Rendered layout checks cover 320, 820 and 1280 pixel widths in light and dark, alongside the previous landscape and pinned-control cases.
+
+Semgrep 1.145.0 ran 67 external JavaScript rules with no findings or parser errors. The Express server-only SSRF rule was excluded because the distributed resource runs in the browser. The JavaScript rule pack used SHA-256 `745b13761f38588a36695be1da76b251369d4f6f61c22122a21e4386eae46b90`.

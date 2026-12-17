@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — Preset Library and editor reliability
+
+v0.4.0 — Save and reuse Configure, Appearance and Motion Lab presets. Choose from four Original Collection appearances, position buttons directly in Button spacing, and stop repeating motion previews with one control.
+
+- Apply a preset to a bar or Global Defaults after reviewing its scope. Save changes to persist the draft.
+- The Original Collection includes mobile and inline desktop/tablet versions of the top and bottom designs. Original buttons use transparent backgrounds.
+- The editor keeps button identities and open sections when reordering. The Button Library picker includes search. Action buttons and nested sections share the same styling across panels.
+- Existing installations, encrypted dashboard backups and manual YAML installation remain supported.
+
 ## 0.3.1 — Installation and recovery refinements
 
 v0.3.1 — Install across selected dashboard views, protect recovery copies with encryption and fine-tune your bars with direct positioning and separate hide and return speed patterns.

@@ -1,8 +1,8 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.3.1**
+**Navigation Management Center · v0.4.0**
 
-v0.3.1 — Install across selected dashboard views, protect recovery copies with encryption and fine-tune your bars with direct positioning and separate hide and return speed patterns.
+v0.4.0 — Save and reuse Configure, Appearance and Motion Lab presets. Choose from four Original Collection appearances, position buttons directly in Button spacing, and stop repeating motion previews with one control.
 
 [Release notes](RELEASE_NOTES.md) · [Validation](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
@@ -14,17 +14,24 @@ A Home Assistant dashboard card powered by Bubble Card. Store shared navigation 
 
 *Animated illustration with sample icons. Reduced-motion clients can show a still frame.*
 
-| Design | Mobile appearance or behavior |
+| Built-in appearance | Recovered design |
 | --- | --- |
-| Original Top Bar | Seven starter shortcuts, a 47 px square-edged strip, 87.5% white or black fill and a light gray lower rule. |
-| Original Bottom Bar | Four starter shortcuts, a 65 px strip, 92.5% white or black fill, a gray upper rule and 25 px upper corners. |
-| Original Motion | A single scroll step above 8.5 CSS pixels in either direction starts a one-second ease-in-out fade. After 1.5 seconds without scrolling, the bar fades back over one second. No slide. |
+| Original Mobile Top | 47 px height, 87.5% white or black fill, square corners and a light gray lower rule. |
+| Original Mobile Bottom | 65 px height, 92.5% white or black fill, 25 px upper corners and a gray upper rule. |
+| Original Desktop / Tablet Top | 47 px inline strip with transparent bar and button fills. |
+| Original Desktop / Tablet Bottom | 65 px inline strip with transparent bar and button fills. |
 
-**Try the designs.** In Nav Bars, choose a bar and open Appearance → Original Collection. Select a design and press Preview. Compare Light and Dark on Mobile, then change the preview screen to see the inline layout. End preview or confirm Apply preset. Open Motion Lab, select Original Motion and press Preview, then Scroll down. Leave the simulator still to see the return. Inline bars stay visible. Use Preview position to try a floating edge.
+**Original Mobile Motion** fades the bar out over one second after a single scroll movement above 8.5 CSS pixels. It fades back over one second after 1.5 seconds without scrolling. Both fades slow at the start and finish. **Original Desktop / Tablet Stationary** keeps the bar visible. Choose Mobile, Tablet or Desktop in **Settings for screen** before applying a preset to that screen alone.
 
-Apply to Global Defaults updates inheriting bars after saving. Choose All screens for the complete responsive design, or limit the change to one screen. Restore original reapplies the selected built-in values after confirmation. The small restore icon on a field resumes inheritance. Applying an appearance preserves button count, order, custom actions, button exceptions and visibility. To use the seven- and four-button arrangements, start with the supplied top and bottom bars.
+The originals use a centered 510 px maximum width. The mobile top sits 56 px below the top edge, including the recovered margin. The bottom respects the device safe area. Shared widths and gaps can shrink to fit the available space. Original state colors are represented using portable button styling. The exact device icons and legacy Bubble Card module effects depend on the installation. The original floating-only 28 px sidebar adjustment above 800 px does not apply to the inline variants.
 
-**Portability.** Both floating designs are centered with a 510 px maximum width. The top uses an effective 56 px offset including its original margin. The bottom respects the device safe area. Tablet and desktop use transparent inline rows. The original floating-only 28 px sidebar correction above 800 px is omitted because those layouts switch inline at 768 px by default. The editor uses your configured viewport boundaries. Gaps shrink on narrow screens. The main icon and sub-buttons share one layout, so spacing, theme effects and icon sizes can differ from the original Bubble Card modules. Hidden bars stop receiving touches immediately.
+## Preset Library
+
+Choose a saved bar or Global Defaults with **Select a bar**. Each of **Configure**, **Appearance** and **Motion Lab** has its own **Select preset** menu. Preview is temporary. **Apply preset** shows the destination and screen scope before editing the draft. **Save changes** persists the draft.
+
+Open **Manage presets** to save the current panel, duplicate a preset, rename it, update its settings or delete it. Built-ins are read-only. Reapply one to restore its original design, or duplicate one to customize it. Built-in Configure starters reference the portable default navigation buttons. Configure presets made from an existing bar reference your Button Library entries. The editor lists missing references and blocks application until they are available. Save buttons and their preset together in a configuration backup when moving between installations.
+
+An all-screen snapshot retains the source panel’s overrides and inherited positions. A screen-specific snapshot captures that screen’s settings. Applying to one screen leaves the other scopes in place. Applying to Global Defaults updates the selected category and affects inheriting bars after save. Apply to an individual bar to change only that bar. Application backups include user presets. Merge preserves existing IDs and Restore replaces the draft.
 
 Starter shortcuts use standard icons and built-in navigation. Sample device shortcuts start with no action. Choose entities and actions in Button Library using the native pickers and discovered destinations. State colors depend on your own bindings. No private helper, dashboard export or external scroll script is needed.
 
@@ -96,7 +103,7 @@ To promote a design, choose the bar and panel, select one screen or All screens,
 
 - Fixed width is capped by available space. Full width uses the available row. Content width shrinks to fit up to the maximum. Alignment becomes visible when spare space remains. Inline bars use their card width.
 - Zero height follows button size. Allow space for buttons, padding and borders when setting an explicit height. Reserve dashboard space separately for floating bars. Use independent edges for a top-only border. Blur is easiest to see over detailed content with a translucent background.
-- Automatic spacing uses the selected distribution. Relative width allocates flexible space by weight. Manual percentage positions are editable directly in **Buttons & Order**. The 0% and 100% positions account for the button width. Check intermediate positions for overlap. Adjust spacing and offsets carefully and check for overlapping targets at the narrowest width.
+- Automatic spacing uses the selected distribution. Relative width allocates flexible space by weight. Manual percentage positions are editable directly in **Button spacing**. **Button Order** manages membership and sequence. The 0% and 100% positions account for the button width. Check intermediate positions for overlap. Adjust spacing and offsets carefully and check for overlapping targets at the narrowest width.
 
 ## Buttons and previews
 
@@ -112,7 +119,7 @@ Confirmations use Home Assistant’s ha-dialog when registered and a browser mod
 
 ## Motion Lab
 
-Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. Choose separate **Hide speed pattern** and **Return speed pattern** settings. Compare the five acceleration patterns using the same one-second demonstration. The transport stays with the preview while you scroll. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
+Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. Choose separate **Hide speed pattern** and **Return speed pattern** settings. Use **Stop repeating animation** to cancel the loop and restore the visible preview. Compare the five acceleration patterns using the same one-second demonstration. The transport stays with the preview while you scroll. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
 
 ## Backup and restore
 

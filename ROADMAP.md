@@ -1,5 +1,9 @@
 # Roadmap
 
+## 0.4.0 — Preset Library and editor reliability
+
+Continue live verification of native selectors, dashboard installations, encrypted recovery, and physical iOS foreground resume.
+
 ## 0.3.1 — Installation and recovery refinements
 
 Verify secure-context deployment, physical iOS resume, and real dashboard rendering. Continue compatibility testing for complex and generated layouts.

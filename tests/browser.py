@@ -1,10 +1,11 @@
 """Run with BUBBLE_JS pointing to Bubble Card 3.4.3 and CHROMIUM to Chromium."""
 import os
 import subprocess
+from pathlib import Path
 import yaml
 from playwright.sync_api import sync_playwright
 
-old = subprocess.check_output(["git","show",os.environ.get("PREVIOUS_REF", "3b5594d")+":floating-nav-bar.js"], text=True)
+old = Path(os.environ["PREVIOUS_JS"]).read_text() if "PREVIOUS_JS" in os.environ else subprocess.check_output(["git","show",os.environ.get("PREVIOUS_REF", "v0.3.1")+":floating-nav-bar.js"], text=True)
 errors=[]
 fixture = """
 () => {
@@ -99,7 +100,8 @@ with sync_playwright() as p:
     ev("tab('buttons');m._button='star';m.render()")
     assert ev("m.shadowRoot.querySelectorAll('.preview-item').length===3")
     assert ev("""()=>{const i=q('[aria-label="Preview theme"]');i.value='dark';i.onchange();return m.preview.style.background.includes('32, 36, 41')&&h.themes.darkMode===false}""")
-    assert ev("""()=>{const i=q('[aria-label="Action"]');i.scrollIntoView({block:'center'});i.focus();const y=scrollY;i.value='toggle';i.onchange();return y>0&&Math.abs(y-scrollY)<80&&i.closest('details').open&&i.isConnected}""")
+    action_position=ev("""()=>{const i=q('[aria-label="Action"]');i.scrollIntoView({block:'center'});i.focus();const y=scrollY;i.value='toggle';i.onchange();return [Math.min(y,document.scrollingElement.scrollHeight-innerHeight),scrollY,i.closest('details').open,i.isConnected]}""")
+    assert action_position[0]>0 and abs(action_position[0]-action_position[1])<5 and all(action_position[2:]),action_position
     assert ev("""async()=>{const ds=await destinations(h);return ds.some(d=>d.path==='/test/one')&&ds.some(d=>d.path==='/demo')&&!ds.some(d=>d.path==='/private')&&followDashboard({action:'navigate',dashboardId:'durable',navigation_path:'/old/one'},await listDashboards(h)).navigation_path==='/test/one'}""")
     assert ev("""()=>{tab('lab');btn('Scroll down').click();let ok=m.lab.hidden;btn('Reset to visible').click();return ok&&!m.lab.hidden}""")
     assert ev("""()=>{tab('bars');btn('Pin floating preview').click();scrollTo(0,document.documentElement.scrollHeight);return box(m.saveBtn).bottom<box(q('.preview-dock')).top}""")
@@ -168,7 +170,7 @@ with sync_playwright() as p:
     assert ev("""()=>{btn('Duplicate').click();confirmEdit();const a=m.draft.buttons.star,b=m.draft.buttons[m._button];
      return m._button!=='star'&&a!==b&&b.tap_action!==a.tap_action&&JSON.stringify({...b,name:a.name})===JSON.stringify(a)}""")
     assert ev("""()=>{btn('Rename').click();q('dialog[open] input').value='Replica';confirmEdit();window.copyId=m._button;tab('bars');setField('Settings for screen','all');setField('Select a bar','second');const add=q('select[aria-label="Add button"]');add.value=copyId;btn('Add button').click();
-      const o=all('details').find(x=>x.querySelector('summary').textContent.startsWith('Replica'));const size=o.querySelector('input[aria-label="Icon size (px)"]');size.value='35';size.oninput();
+      const o=all('details').find(x=>x.dataset.sectionKey?.includes('settings overrides')&&x.querySelector('summary').textContent==='Replica');const size=o.querySelector('input[aria-label="Icon size (px)"]');size.value='35';size.oninput();
       return m.draft.bars.second.buttons.includes(copyId)&&m.draft.bars.second.exceptions[m.draft.bars.second.placements.at(-1).id].iconSize===35&&!m.draft.buttons[copyId].iconSize}""")
     assert ev("""()=>{tab('buttons');btn('Delete button').click();const warning=q('dialog[open]').textContent;btn('Cancel').click();return warning.includes('Secondary')&&!!m.draft.buttons[copyId]}""")
     assert ev("""()=>{const input=fieldBy('Icon color');const colors=input.closest('.colors');colors.querySelector('.segments button').click();colors.querySelector('.fallback').click();
@@ -288,15 +290,58 @@ with sync_playwright() as p:
     t.wait_for_timeout(1550)
     assert ev("!a.bar.inert")
     load()
-    assert ev("""()=>{const before=JSON.stringify(m.draft);tab('appearance');const choice=q('[aria-label="Collection design"]');
-      choice.value='bottom';choice.onchange();btn('Preview').click();
+    assert ev("""async()=>{
+      const select=(value)=>{const c=q('[aria-label="Select preset"]');c.value=value;c.onchange()};
+      const switchBar=(value)=>{const c=q('[aria-label="Select a bar"]');c.value=value;c.onchange()};
+      const before=JSON.stringify(m.draft);
+      tab('appearance');select('original-mobile-bottom');btn('Preview').click();
       if(m.labOptions.height!==65||JSON.stringify(m.draft)!==before)return false;
       btn('Apply preset').click();q('dialog[open] button').click();if(JSON.stringify(m.draft)!==before)return false;
       btn('Apply preset').click();confirmEdit();const b=m.draft.bars.true;
-      if(b.height!==65||!b.screens.mobile.visible||b.buttons[0]!=='star')return false;
-      b.height=120;tab('appearance');btn('Restore original').click();confirmEdit();
-      tab('lab');btn('Preview').click();if(m.labOptions.hideMs!==1000||b.hideMs)return false;
-      btn('Apply to Global Defaults').click();confirmEdit();return m.draft.motion.hideMs===1000&&b.height===65&&m.draft.bars.second.height===undefined
+      if(b.height!==65||!b.transparentButtons||!b.screens.mobile.visible||b.buttons[0]!=='star')return false;
+      btn('Save current settings as preset').click();q('dialog[open] input').value='Personal look';confirmEdit();
+      const appearanceId=Object.keys(m.draft.presets)[0];
+      tab('lab');switchBar('');select('original-mobile-motion');btn('Preview').click();
+      if(m.labOptions.hideMs!==1000||m.draft.motion.hideMs===1000)return false;
+      btn('Apply preset').click();confirmEdit();
+      if(m.draft.motion.hideMs!==1000||b.hideMs||!m.draft.presets[appearanceId])return false;
+      tab('bars');switchBar('true');
+      btn('Save current settings as preset').click();q('dialog[open] input').value='Portable arrangement';confirmEdit();
+      const configureId=Object.keys(m.draft.presets).find(k=>k!==appearanceId);
+      if(m.draft.presets[configureId].category!=='configure'||m.draft.presets[configureId].base.height)return false;
+      switchBar('second');select(configureId);
+      const second=m.draft.bars.second;
+      btn('Apply preset').click();confirmEdit();
+      if(second.buttons[0]!=='star'||second.height!==undefined||second.position!=='bottom')return false;
+      if(second.placements[0].id===b.placements[0].id)return false;
+      if(!missingPresetButtons({...m.draft,buttons:{...m.draft.buttons,star:null}},m.draft.presets[configureId]).includes('star'))return false;
+      tab('lab');select('original-stationary');
+      if(!btn('Delete preset').disabled||!btn('Update preset').disabled)return false;
+      btn('Duplicate preset').click();confirmEdit();
+      const copy=Object.keys(m.draft.presets).find(id=>m.draft.presets[id].category==='motion');
+      btn('Rename preset').click();q('dialog[open] input').value='Still';confirmEdit();
+      if(m.draft.presets[copy].name!=='Still'||m.draft.presets[copy].base.scrollMode!=='always')return false;
+      const merged=mergePresetSettings({buttons:{},bars:{}},m.draft);
+      if(Object.keys(merged.presets).length!==3)return false;
+      await m.save();await m.reload();
+      const exports=JSON.parse(JSON.stringify(m.draft));tab('advanced');
+      q('textarea').value=JSON.stringify(exports);btn('Restore to draft').click();confirmEdit();
+      return m.draft.presets[appearanceId].name==='Personal look'&&Object.keys(data.presets).length===3&&m.draft.presets[copy].name==='Still';
+    }""")
+    assert ev("""async()=>{
+      tab('lab');const repeat=btn('Repeat animation');
+      repeat.click();if(repeat.getAttribute('aria-pressed')!=='true')return false;
+      btn('Stop repeating animation').click();
+      if(m._repeat||m.lab.hidden||repeat.getAttribute('aria-pressed')!=='false')return false;
+      tab('bars');m._selected='true';m.render();
+      const panel=[...m.shadowRoot.querySelectorAll('details')].find(x=>x.querySelector('summary').textContent==='Button spacing');
+      const distribution=panel.querySelector('select[aria-label="Button distribution"]');distribution.value='manual';distribution.onchange();
+      const exact=panel.querySelector('input[aria-label="Manual horizontal position (%) exact"]');exact.value='15';exact.onchange();
+      const bar=m.draft.bars.true,pid=bar.placements[0].id;
+      const order=[...m.shadowRoot.querySelectorAll('details')].find(x=>x.querySelector('summary').textContent==='Button Order');
+      if(order.querySelector('[aria-label="Manual horizontal position (%)"]')||bar.exceptions[pid].anchorPercent!==15)return false;
+      order.scrollIntoView();const y=scrollY;btn('Move 1 down').click();
+      return Math.abs(scrollY-y)<5&&bar.placements[1].id===pid&&bar.exceptions[pid].anchorPercent===15;
     }""")
     assert ev("""async()=>{
       const target={mode:'storage',url_path:'sample-panel',title:'Sample',id:'abc'};
@@ -325,6 +370,7 @@ with sync_playwright() as p:
     assert ev("""()=>{h.user={id:'demo'};m.hass=h;tab('lab');m.rememberSession();
       const panel=document.createElement('floating-nav-settings');panel.hass=h;panel.setConfig({settings:data});document.body.append(panel);
       const ok=panel._tab==='lab'&&panel._dirty&&panel.draft.motion.hideMs===1000;panel.remove();return ok}""")
+    ev("localStorage.clear()")
     load()
     assert ev("""async()=>{
       const target={mode:'storage',url_path:'sample-panel',title:'Sample',id:'abc'};
@@ -368,6 +414,71 @@ with sync_playwright() as p:
       for(const action of operations)action.value=action.options[2]?'replace':'install';
       btn('Review dashboard changes').click();await wait();confirmEdit();await new Promise(r=>setTimeout(r,550));
       return (await dashboardHistory(h)).records.length===6&&docs['another-panel'].views.slice(0,2).every(v=>v.cards[0]?.type==='custom:floating-nav-bar')&&docs['another-panel'].views[2].cards[0].type==='markdown';
+    }""")
+    # Verify rendered controls, dropdown geometry and actual buttons, across responsive sizes.
+    load()
+    for width,height in [(320,660),(820,1000),(1280,740)]:
+        t.set_viewport_size({"width":width,"height":height})
+        for dark in [False,True]:
+            t.emulate_media(color_scheme="dark" if dark else "light")
+            check = ev("""async dark=>{
+              h.themes.darkMode=dark;
+              m.hass=h;
+              for(const page of ['bars','appearance','lab','buttons','advanced','settings']){
+                tab(page);
+                const card=q('ha-card');
+                if(card.scrollWidth>card.clientWidth+2)return [page,'overflow'];
+                for(const button of m.shadowRoot.querySelectorAll('button')){
+                  const r=box(button);if(!r.height||!r.width)continue;
+                  const radius=getComputedStyle(button).borderTopLeftRadius;
+                  if(radius!=='50%'&&parseFloat(radius)<r.height/2)return [page,button.textContent,radius];
+                  if(button.classList.contains('icon-action')&&Math.abs(r.width-r.height)>1)return [page,'icon geometry',r.width,r.height];
+                }
+              }
+              tab('buttons');
+              m._button='star';m.render();
+              const pick=btn('Select button');if(box(pick).width<150)return ['narrow picker'];
+              pick.click();const search=q('.popup:not([hidden]) input');
+              if(!search||box(search).width<140)return ['narrow search'];
+              search.value='energy';search.oninput();search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+              if(m._button!=='energy')return ['search selection'];
+              tab('bars');
+              const number=q('input[aria-label="Manual horizontal position (%) exact"]');
+              if(!number?.closest('.manual-positions'))return ['anchor location'];
+              const bar=m.draft.bars.true, id=bar.placements[0].id;
+              number.value='62.5';number.onchange();
+              if(bar.exceptions[id].anchorPercent!==62.5)return ['anchor storage'];
+              await m.save();
+              const card=add({bar_id:'true',settings_dashboard:'test'});
+              const first=()=>card.child?.shadowRoot.querySelector('.fnb-item-0');
+              for(let attempt=0;attempt<12&&(!first()||getComputedStyle(first()).position!=='absolute');attempt++) await wait();
+              const item=first();
+              const area=item?.offsetParent;
+              const left=item?parseFloat(getComputedStyle(item).left):0;
+              const expected=area?.clientWidth*.625;
+              const preview=m.preview.querySelector('.preview-item');
+              const previewArea=preview?.offsetParent;
+              const previewLeft=preview?parseFloat(getComputedStyle(preview).left):0;
+              const ok=area&&previewArea&&Math.abs(left-expected)<1.5&&Math.abs(previewLeft-previewArea.clientWidth*.625)<1.5;
+              const report=[left,expected,previewLeft,previewArea?.clientWidth,card.bar.textContent,card.opts?.items?.length,m._status];
+              card.remove();
+              return ok?true:report;
+            }""",dark)
+            assert check is True,(width,dark,check)
+    # Existing starter fills are masked only on the matching original bars.
+    assert ev("""()=>{
+      const old=originalStarter();
+      old.buttons.lights.show_background=true;
+      const starter=resolve(old,{bar_id:'top'},390);
+      if(starter.items.find(b=>b.key==='lights').show_background)return false;
+      old.bars={top:{...old.profiles.top},custom:{name:'Custom',buttons:['lights']}};
+      if(!resolve(old,{bar_id:'custom'},390).items[0].show_background)return false;
+      old.bars.top.buttonOverrides={lights:{show_background:true}};
+      if(!resolve(old,{bar_id:'top'},390).items.find(b=>b.key==='lights').show_background)return false;
+      old.bars.top.transparentButtons=true;
+      const options=resolve(old,{bar_id:'top'},390);
+      const button=options.items.find(b=>b.key==='lights');
+      return [false,true].every(dark=>['inactive','active','unavailable'].every(state=>buttonStyle(button,options,dark,state,'.test').includes('background:transparent!important')));
     }""")
     assert not errors,errors
     print("Browser checks passed")

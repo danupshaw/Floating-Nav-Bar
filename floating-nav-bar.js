@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.3.1 — Navigation Management Center */
-const VERSION = "0.3.1";
+/* Floating Nav Bar 0.4.0 — Navigation Management Center */
+const VERSION = "0.4.0";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -148,8 +148,6 @@ function originalStarter() {
   ]) {
     buttons[id] = { name, icon: "mdi:" + icon, tap_action: { action: "none" } };
   }
-  for (const name of ["lights", "security", "climate"])
-    buttons[name].show_background = true;
   const profiles = {};
   for (const key of ["top", "bottom"]) {
     const order =
@@ -206,6 +204,7 @@ function migrateSettings(input = {}, editing = true) {
     JSON.stringify(fresh ? originalStarter() : input || {}),
   );
   out.schemaVersion = 2;
+  if (editing) out.presets = normalizePresets(out.presets);
   if (!out.bars) {
     out.bars = {};
     for (const id of new Set([
@@ -419,12 +418,30 @@ function applySettingsSave(dashboard, baseline, draft) {
   cards[0].settings = JSON.parse(JSON.stringify(draft));
   return next;
 }
+function normalizePresets(source) {
+  const result = {};
+  for (const [id, preset] of Object.entries(source || {})) {
+    if (
+      !/^bar-[a-z0-9-]+$|^[a-f0-9-]{36}$/i.test(id) ||
+      !preset ||
+      !["configure", "appearance", "motion"].includes(preset.category) ||
+      typeof preset.name !== "string" ||
+      !preset.name.trim() ||
+      !preset.base ||
+      typeof preset.base !== "object" ||
+      Array.isArray(preset.base)
+    )
+      continue;
+    result[id] = preset;
+  }
+  return result;
+}
 function mergePresetSettings(current, incoming) {
   if (!incoming || typeof incoming !== "object" || Array.isArray(incoming))
     throw Error("Settings object required");
   const result = JSON.parse(JSON.stringify(current)),
     source = migrateSettings(incoming);
-  for (const group of ["buttons", "bars"]) {
+  for (const group of ["buttons", "bars", "presets"]) {
     result[group] ??= {};
     for (const [key, value] of Object.entries(source[group] || {}))
       if (!Object.hasOwn(result[group], key))
@@ -625,6 +642,31 @@ function cardYaml(id, path) {
     "",
   ].join("\n");
 }
+// Identify legacy factory bars by their verified design properties and stable starter identity.
+function legacyOriginal(settings, id, bar) {
+  if (
+    !Object.hasOwn(settings.profiles || {}, id) ||
+    !Object.hasOwn(DEFAULTS.profiles, id)
+  )
+    return false;
+  const original = settings.profiles[id];
+  const design = originalDesign(
+    id.endsWith("top") ? "top" : "bottom",
+    id.startsWith("desktop_") ? "desktop" : "mobile",
+  );
+  return (
+    [
+      "position",
+      "width",
+      "height",
+      "backgroundOpacity",
+      "buttonBackground",
+      "borderTop",
+      "borderBottom",
+    ].every((key) => original[key] === design[key]) &&
+    bar?.buttonBackground === false
+  );
+}
 function resolve(settings = {}, config = {}, width = 1024) {
   settings = migrateSettings(settings, false);
   const p = chooseBar(settings, config, width);
@@ -708,13 +750,34 @@ function resolve(settings = {}, config = {}, width = 1024) {
   n("darkBackgroundOpacity", 0, 1, x.backgroundOpacity);
   const buttons = catalog(settings);
 
+  const original = legacyOriginal(
+    settings,
+    config.bar_id ?? config.profile ?? "top",
+    p,
+  );
   x.items = (Array.isArray(x.buttons) ? x.buttons : []).flatMap((key, i) => {
-    if (typeof key !== "string" || !buttons[key]) return [];
+    if (typeof key !== "string" || !Object.hasOwn(buttons, key)) return [];
     const pid = x.placements?.[i]?.key === key ? x.placements[i].id : null;
+    const definition = buttons[key];
+    const legacyFill =
+      original &&
+      ["lights", "security", "climate"].includes(key) &&
+      definition.show_background === true &&
+      definition.icon ===
+        {
+          lights: "mdi:lightbulb",
+          security: "mdi:shield-home",
+          climate: "mdi:thermostat",
+        }[key] &&
+      Object.keys(definition).every((key) =>
+        ["name", "icon", "tap_action", "show_background"].includes(key),
+      ) &&
+      definition.tap_action?.action === "none";
     return [
       {
         ...buttonDefaults(x),
-        ...buttons[key],
+        ...definition,
+        ...(legacyFill ? { show_background: false } : {}),
         ...p.buttonOverrides?.[key],
         ...p.baseExceptions?.[pid],
         ...p.screenExceptions?.[pid],
@@ -780,6 +843,9 @@ function safeButton(b, states, opts, i) {
     show_background: opts.buttonBackground,
     state_background: false,
     ...raw,
+    ...(opts.transparentButtons === true
+      ? { show_background: false, state_background: false }
+      : {}),
     css_class: "fnb-item-" + i,
     fill_width: false,
   };
@@ -1655,14 +1721,19 @@ function buttonStyle(b, o, dark, state, sel, states = {}) {
     normalizeColor(theme("iconColor"), dark ? "#eceff1" : "#283441"),
   );
   const bg =
-    b.doorEntity && states[b.doorEntity]?.state === "on"
-      ? "#efc340"
-      : (b.show_background ?? o.buttonBackground)
-        ? hexRGBA(
-            normalizeColor(theme("buttonColor"), dark ? "#ffffff" : "#607d8b"),
-            clamp(theme("buttonOpacity"), 0, 1, 0.16),
-          )
-        : "transparent";
+    o.transparentButtons === true
+      ? "transparent"
+      : b.doorEntity && states[b.doorEntity]?.state === "on"
+        ? "#efc340"
+        : (b.show_background ?? o.buttonBackground)
+          ? hexRGBA(
+              normalizeColor(
+                theme("buttonColor"),
+                dark ? "#ffffff" : "#607d8b",
+              ),
+              clamp(theme("buttonOpacity"), 0, 1, 0.16),
+            )
+          : "transparent";
   const weight = clamp(b.buttonWeight, 0.2, 8, 1),
     size = clamp(b.iconSize, 12, 64, o.iconSize),
     height = clamp(b.buttonHeight, 28, 100, o.buttonHeight);
@@ -2015,6 +2086,7 @@ const visualKeys = [
       ...corners,
       "widthMode",
       "buttonWidth",
+      "transparentButtons",
       "height",
       "edgeMargin",
       "buttonPadding",
@@ -2114,23 +2186,190 @@ function promote(d, b, category, screen) {
           delete next[k];
   });
 }
-function applyOriginal(draft, id, key, screen) {
-  const motion = key === "motion",
-    category = motion ? "motion" : "appearance";
-  const target = id == null ? draft[category] : draft.bars[id];
-  const layers = id == null ? draft.screenDefaults : (target.screens ??= {});
-  const keys = motion ? motionKeys : visualKeys.filter((k) => k !== "visible");
-  if (!screen) replaceKeys(target, originalDesign(key), keys);
-  for (const size of screens) {
-    if (screen && screen !== size) continue;
-    const values = originalDesign(key, size),
-      base = originalDesign(key);
-    if (!screen)
-      for (const k of keys) if (values[k] === base[k]) delete values[k];
-    replaceKeys((layers[size] ??= {}), values, keys);
+const presetCategories = ["configure", "appearance", "motion"];
+const presetKeys = {
+  configure: functional,
+  appearance: visualKeys,
+  motion: motionKeys,
+};
+
+function builtInPresets(category) {
+  if (category === "configure") {
+    return ["top", "bottom"].map((key) => {
+      const profile = originalStarter().profiles[key];
+      const buttons = profile.buttons.filter((button) =>
+        Object.hasOwn(DEFAULTS.buttons, button),
+      );
+      return {
+        id: "original-layout-" + key,
+        name:
+          key === "top" ? "Original Top Starter" : "Original Bottom Starter",
+        base: { buttons, distribution: "space-evenly" },
+      };
+    });
+  }
+  if (category === "motion")
+    return [
+      {
+        id: "original-mobile-motion",
+        name: "Original Mobile Motion",
+        base: originalDesign("motion"),
+      },
+      {
+        id: "original-stationary",
+        name: "Original Desktop / Tablet Stationary",
+        base: { ...originalDesign("motion"), scrollMode: "always" },
+      },
+    ];
+  return ["mobile", "desktop"].flatMap((screen) =>
+    ["top", "bottom"].map((key) => ({
+      id: "original-" + screen + "-" + key,
+      name:
+        "Original " +
+        (screen === "mobile" ? "Mobile" : "Desktop / Tablet") +
+        " " +
+        (key === "top" ? "Top" : "Bottom"),
+      base: { ...originalDesign(key, screen), transparentButtons: true },
+      preserveVisibility: true,
+    })),
+  );
+}
+function panelValues(layer, category) {
+  return Object.fromEntries(
+    presetKeys[category]
+      .filter((key) => Object.hasOwn(layer || {}, key))
+      .map((key) => [key, clone(layer[key])]),
+  );
+}
+function capturePreset(draft, bar, category, screen) {
+  const target = bar || draft[category];
+  const responsive =
+    bar || category === "configure" ? target.screens : draft.screenDefaults;
+  if (screen) {
+    const effective =
+      category === "configure"
+        ? blend(target, responsive?.[screen])
+        : scopeValues(draft, bar, screen);
+    if (category === "configure") {
+      const scoped = responsive?.[screen];
+      effective.exceptions = Object.fromEntries(
+        (effective.placements || []).map(({ id }) => [
+          id,
+          { ...target.exceptions?.[id], ...scoped?.exceptions?.[id] },
+        ]),
+      );
+    }
+    return { base: panelValues(effective, category) };
+  }
+  return {
+    base: panelValues(target, category),
+    screens: Object.fromEntries(
+      screens.map((size) => [size, panelValues(responsive?.[size], category)]),
+    ),
+  };
+}
+function missingPresetButtons(draft, preset, screen) {
+  const layers = screen
+    ? [preset.screens?.[screen]?.buttons ? preset.screens[screen] : preset.base]
+    : [preset.base, ...screens.map((size) => preset.screens?.[size])];
+  const buttons = catalog(draft);
+  return [
+    ...new Set(
+      layers.flatMap((layer) =>
+        Array.isArray(layer?.buttons) ? layer.buttons : [],
+      ),
+    ),
+  ]
+    .filter((key) => typeof key !== "string" || !Object.hasOwn(buttons, key))
+    .map(String);
+}
+function applyPanelPreset(draft, barId, category, preset, screen) {
+  const bar = barId == null ? null : draft.bars[barId];
+  if (barId != null && !bar) throw Error("Choose an available navigation bar.");
+  const keys =
+    category === "appearance" && preset.preserveVisibility === true
+      ? visualKeys.filter((key) => key !== "visible")
+      : presetKeys[category];
+  if (!keys) throw Error("Unknown preset category.");
+  const target = bar || draft[category];
+  if (category === "configure") {
+    const missing = missingPresetButtons(draft, preset, screen);
+    if (missing.length)
+      throw Error("Unavailable buttons: " + missing.join(", "));
+  }
+  const responsive =
+    bar || category === "configure"
+      ? (target.screens ??= {})
+      : draft.screenDefaults;
+  const placementIds = new Map();
+  const replace = (local, values) => {
+    const data = panelValues(values, category);
+    if (category === "configure" && Array.isArray(data.buttons)) {
+      const available = [...(local.placements || target.placements || [])];
+      const old = data.placements || [];
+      const exceptions = data.exceptions || {};
+      data.exceptions = {};
+      data.placements = data.buttons.map((key, index) => {
+        const previous = old[index]?.key === key ? old[index].id : null;
+        const match = available.findIndex((place) => place.key === key);
+        const existing = match < 0 ? null : available.splice(match, 1)[0];
+        const id = placementIds.get(previous) || existing?.id || newId();
+        if (previous) placementIds.set(previous, id);
+        if (previous && Object.hasOwn(exceptions, previous))
+          data.exceptions[id] = exceptions[previous];
+        return { id, key };
+      });
+    } else if (category === "configure" && data.exceptions) {
+      data.exceptions = Object.fromEntries(
+        Object.entries(data.exceptions)
+          .filter(([id]) => placementIds.has(id))
+          .map(([id, value]) => [placementIds.get(id), value]),
+      );
+    }
+    replaceKeys(local, data, keys);
+  };
+  if (screen) {
+    let values = blend(preset.base, preset.screens?.[screen]);
+    if (category === "configure" && preset.screens?.[screen]?.exceptions) {
+      const combined = { ...preset.base.exceptions };
+      for (const [id, value] of Object.entries(
+        preset.screens[screen].exceptions,
+      ))
+        Object.defineProperty(combined, id, {
+          value: { ...combined[id], ...value },
+          enumerable: true,
+          configurable: true,
+        });
+      values = { ...values, exceptions: combined };
+    }
+    replace((responsive[screen] ??= {}), values);
+  } else {
+    replace(target, preset.base);
+    for (const size of screens)
+      replace((responsive[size] ??= {}), preset.screens?.[size] || {});
   }
 }
 const help = [
+  [
+    /Select preset/,
+    "Choose a reusable design separately from the bar you are editing. Preview is temporary. Apply updates the draft after confirmation.",
+  ],
+  [
+    /Keep all buttons transparent/,
+    "Leave every button unboxed in both themes, including highlighted buttons. Turn this off to use the button and placement background settings.",
+  ],
+  [
+    /Button distribution/,
+    "Arrange buttons across the available bar width. Choose Manual percentage placement to enter exact horizontal positions in Button spacing.",
+  ],
+  [
+    /Reserve dashboard space/,
+    "Reserve content space next to a floating bar in its visible screen categories. Automatic uses the visible bar height. Inline bars already occupy space.",
+  ],
+  [
+    /Icon size/,
+    "Size of the button icon in pixels. The button itself can be sized separately.",
+  ],
   [
     /speed pattern/i,
     "Changes acceleration within the transition. Duration sets how long the transition takes.",
@@ -2140,8 +2379,8 @@ const help = [
     "Percent of the usable horizontal travel. 0% is the left edge, 50% the center and 100% the right edge. Check the preview for overlapping buttons.",
   ],
   [
-    /Scroll measurement/,
-    "Original Motion hides when a single scroll event exceeds the threshold. Accumulated movement adds small steps in one direction.",
+    /What triggers the fade/,
+    "Choose whether small movements in one direction add up to the threshold or one movement must cross it on its own.",
   ],
   [
     /Collection design/,
@@ -2378,6 +2617,7 @@ function followDashboard(action, list) {
 }
 
 function iconButton(button, icon) {
+  button.classList.add("icon-action");
   button.title = button.textContent;
   button.setAttribute("aria-label", button.title);
   const symbol = document.createElement("ha-icon");
@@ -2475,7 +2715,14 @@ function openPopup(anchor, menu) {
     },
     options,
   );
-  menu.addEventListener("click", () => closePopup(menu), options);
+  menu.addEventListener(
+    "click",
+    (e) => {
+      if (e.composedPath().some((node) => node instanceof HTMLButtonElement))
+        closePopup(menu);
+    },
+    options,
+  );
   menu.addEventListener(
     "keydown",
     (e) => {
@@ -2889,8 +3136,7 @@ class FloatingNavSettings extends HTMLElement {
       this.copyButton.disabled =
         !!this._saving || !!this._binding || !this._hass;
       this.notice.textContent = this._dirty
-        ? "Unsaved changes. Installed cards use the last saved design. " +
-          this._status
+        ? "Installed cards use the last saved design."
         : "";
     }
     if (this.statusEl)
@@ -2954,17 +3200,28 @@ class FloatingNavSettings extends HTMLElement {
       this.status();
     }
   }
+  scrollSnapshot() {
+    const containers = new Set([this.ownerDocument.scrollingElement]);
+    for (let node = this.parentNode; node; node = node.parentNode || node.host)
+      if (node instanceof HTMLElement) containers.add(node);
+    return [...containers]
+      .filter((node) => node?.scrollTop)
+      .map((node) => [node, node.scrollTop]);
+  }
+  restoreScroll(snapshot) {
+    for (const [node, top] of snapshot)
+      if (node.scrollTop !== top) node.scrollTop = top;
+  }
   render() {
     if (!this.draft) return;
     this.resumeSession();
     this._tryOriginal = null;
     this.stopLab();
+    this.repeatButton = null;
     this.preview = null;
     this.copyButton = null;
     this.promotionButton = null;
-    const scrolls = [];
-    for (let n = this.parentNode; n; n = n.parentNode || n.host)
-      if (n.scrollTop) scrolls.push([n, n.scrollTop]);
+    const scrolls = this.scrollSnapshot();
     const focused = this.shadowRoot.activeElement,
       focusIndex = [
         ...this.shadowRoot.querySelectorAll(
@@ -3004,7 +3261,7 @@ class FloatingNavSettings extends HTMLElement {
     const prior = this._sectionStates.get(scope);
     for (const popup of root.querySelectorAll(".popup:not([hidden])"))
       closePopup(popup);
-    root.replaceChildren();
+    const tree = document.createDocumentFragment();
     const el = (tag, parent, txt, cls) => {
       const n = document.createElement(tag);
       if (txt !== undefined) n.textContent = txt;
@@ -3014,8 +3271,8 @@ class FloatingNavSettings extends HTMLElement {
     };
     el(
       "style",
-      root,
-      `:host{display:block;min-width:0;--line:var(--divider-color,#8884);--accent:var(--primary-color,#1376a5);--surface:var(--card-background-color,#fff);--quiet:var(--secondary-text-color,#687681);--touch:36px}
+      tree,
+      `:host{display:block;min-width:0;overflow-anchor:none;--line:var(--divider-color,#8884);--accent:var(--primary-color,#1376a5);--surface:var(--card-background-color,#fff);--quiet:var(--secondary-text-color,#687681);--nested:color-mix(in srgb,var(--surface) 94%,var(--quiet));--nested-deep:color-mix(in srgb,var(--surface) 89%,var(--quiet));--touch:36px}
 *{box-sizing:border-box;min-width:0}
 ha-card{display:block;container-type:inline-size;overflow:visible;padding:clamp(10px,2vw,22px);line-height:1.38;background:var(--surface)}
 h2,h3,p{margin:0}h2{font-size:21px}h3{font-size:17px}
@@ -3085,7 +3342,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 .preview-dock .field{max-width:none}
 .preview-dock .field{display:flex;align-items:center;gap:2px}
 .preview-dock .heading{order:1}.preview-dock .heading label{position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden}
-.preview-dock .heading .info{min-width:28px}
+.preview-dock .heading .info{flex-shrink:0}
 .preview-dock>.bar-tools{justify-content:center}
 .preview-dock .field:first-child{max-width:480px}
 .preview-dock .field:nth-child(2),.preview-dock .field:only-of-type{max-width:285px}
@@ -3103,6 +3360,18 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 @container(min-width:650px){.paired{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}.gestures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));column-gap:16px;align-items:start}.gestures>.block{border-top:0}.backup h3{flex:1}.field:has(input[type=range]){display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px 8px}.field:has(input[type=range])>:is(.heading,.scope,.muted){grid-column:1/-1}}
 @container(max-width:530px){.block{padding-inline:9px}.segments{gap:2px}.segments button{padding-inline:7px}.segments.main button,.segments.sub button{flex:1;white-space:normal;align-self:stretch}.transport{display:grid;grid-template-columns:repeat(4,1fr)}.transport button:nth-child(4){margin:0}.row{gap:6px}.bar-tools{gap:5px}.preview-dock>.bar-tools{flex-wrap:wrap}.colors{gap:4px}}
 @media(pointer:coarse){:host{--touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
+button{border-radius:9999px}
+.icon-action{width:var(--touch);height:var(--touch);min-width:var(--touch);max-width:none;min-height:var(--touch);padding:0;flex:0 0 var(--touch);display:inline-grid;place-items:center;border-radius:50%}.info.icon-action{width:28px;height:28px;min-width:28px;min-height:28px;flex:0 0 28px}@media(pointer:coarse){.info.icon-action{width:36px;height:36px;min-width:36px;min-height:36px;flex-basis:36px}}
+.transport .icon-action{flex:0 0 var(--touch)}
+.block .block{background:var(--nested);border-inline-start:1px solid var(--line);padding-inline:8px}
+.block .block .block{background:var(--nested-deep)}
+.manual-positions .block{margin-block:4px}
+.preset-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.preset-bar>.field{flex:1 0 min(100%,220px);width:min(100%,220px)}
+.library-picker{margin-block:6px;min-width:0}
+.library-picker>button{display:block;width:min(100%,440px);min-width:min(100%,180px);text-align:left;word-break:normal;overflow-wrap:anywhere}
+.fields:has([aria-label="Hide speed pattern"]){grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
+.field:has([aria-label="Fill button backgrounds"]),.field:has([aria-label="Keep all buttons transparent"]){grid-column:1/-1}
 @media(prefers-reduced-motion:reduce){.preview{transition:none!important;transform:var(--base-transform)!important}}
 
 .restore{margin-left:auto;flex:none;border:none;background:none;color:var(--accent);padding:4px;min-width:34px;--mdc-icon-size:20px}
@@ -3113,10 +3382,10 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 :is(ha-dialog,dialog) p{white-space:pre-line}:is(ha-dialog,dialog) input{width:100%}:is(ha-dialog,dialog) .row{justify-content:flex-end}
 .preview-dock:has(.transport){max-height:55dvh}.preview-dock .transport{justify-content:center;margin:0 auto}
 @media(max-height:490px){.preview-dock:has(.transport){display:grid;grid-template-columns:1fr 1fr;align-items:center}.preview-dock .bar-tools{grid-column:1/-1}.preview-dock .transport{display:grid;grid-template-columns:repeat(4,1fr);gap:2px}}
-@container(max-width:530px){.preview-dock .transport{display:flex;flex-wrap:wrap;gap:2px}.transport button{flex:1;min-width:34px;padding:3px}.segments.main button{padding-inline:3px}}
+@container(max-width:530px){.preview-dock .transport{display:flex;flex-wrap:wrap;gap:2px}.segments.main button{padding-inline:3px}}
 `,
     );
-    const card = el("ha-card", root),
+    const card = el("ha-card", tree),
       head = el("div", card, undefined, "row");
     el("h2", head, "Floating Nav Bar");
     el("span", head, "v" + VERSION, "muted");
@@ -3236,6 +3505,23 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         input?.select();
       }
     };
+    const actionMenu = (parent, title) => {
+      const trigger = button(parent, title, () => {
+        if (!menu.hidden) closePopup(menu);
+        else {
+          openPopup(trigger, menu);
+          menu
+            .querySelector("button:not(:disabled)")
+            ?.focus({ preventScroll: true });
+        }
+      });
+      iconButton(trigger, "mdi:dots-horizontal");
+      trigger.setAttribute("aria-haspopup", "true");
+      const menu = el("div", parent, undefined, "popup");
+      menu.hidden = true;
+      menu.setAttribute("popover", "auto");
+      return menu;
+    };
     const changed = () => {
       this.dirty();
       this.render();
@@ -3271,9 +3557,20 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             el("p", dialog, typeof extra === "function" ? extra() : extra);
           button(dialog, "Close", () => dialog.close(), "primary");
           dialog.onclose = () => dialog.remove();
+          dialog.addEventListener("click", (event) => {
+            const rect = dialog.getBoundingClientRect();
+            if (
+              event.target === dialog &&
+              (event.clientX < rect.left ||
+                event.clientX > rect.right ||
+                event.clientY < rect.top ||
+                event.clientY > rect.bottom)
+            )
+              dialog.close();
+          });
           dialog.showModal();
         },
-        "info",
+        "info icon-action",
       );
       trigger.setAttribute("aria-label", "About " + title);
       return trigger;
@@ -3318,9 +3615,13 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       label.htmlFor = i.id = newId();
       i.setAttribute("aria-label", title);
       const change = (v) => {
+        const position = this.scrollSnapshot();
         fn(v);
         if (!transient) this.dirty();
-        this.drawPreview();
+        if (i.isConnected) {
+          this.drawPreview();
+          this.restoreScroll(position);
+        }
       };
       const color = /color|^(light|dark) background$/i.test(title),
         type = color
@@ -3534,8 +3835,8 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     const choice = (k) =>
       k === "thresholdMode"
         ? [
-            ["distance", "Accumulated movement"],
-            ["event", "Single scroll event"],
+            ["distance", "Add up small scroll movements"],
+            ["event", "React to one large scroll movement"],
           ]
         : k === "reserveMode"
           ? [
@@ -3550,17 +3851,21 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               : ["hideEasing", "showEasing"].includes(k)
                 ? speedPatterns
                 : k === "position"
-                  ? ["top", "bottom", "inline"]
+                  ? [
+                      ["top", "Floating top"],
+                      ["bottom", "Floating bottom"],
+                      ["inline", "Inline with content"],
+                    ]
                   : k === "widthMode"
                     ? ["fixed", "full", "content"]
                     : k === "distribution"
                       ? [
-                          "start",
-                          "center",
-                          "end",
-                          "space-evenly",
-                          "space-between",
-                          "space-around",
+                          ["start", "Group at the start"],
+                          ["center", "Group in the center"],
+                          ["end", "Group at the end"],
+                          ["space-evenly", "Equal gaps, including the edges"],
+                          ["space-between", "Spread between the edges"],
+                          ["space-around", "Equal space around each button"],
                           ["manual", "Manual percentage placement"],
                         ]
                       : k === "scrollMode"
@@ -3594,7 +3899,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
                           : k === "iconSize"
                             ? [12, 64, 1]
                             : k === "anchorPercent"
-                              ? [0, 100, 1]
+                              ? [0, 100, 0.1]
                               : k === "offsetX"
                                 ? [-100, 100, 1]
                                 : k === "offsetY"
@@ -3626,7 +3931,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       ["blur", "Background blur (px)"],
       ...FIELD_GROUPS.motion,
       ["scrollThreshold", "Scroll sensitivity threshold (px)"],
-      ["thresholdMode", "Scroll measurement", "distance"],
+      ["thresholdMode", "What triggers the fade", "distance"],
     ];
     const baseFields = {
       slideDirection: "auto",
@@ -3670,8 +3975,10 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               "). Future changes to that default will apply. Other exceptions stay in place.",
             () => {
               delete local[key];
-              onReset?.();
-              changed();
+              if (onReset?.() === true) {
+                this.dirty();
+                this.drawPreview();
+              } else changed();
             },
             { confirm: "Reset" },
           );
@@ -3731,10 +4038,18 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       for (const [k, label, v] of list) {
         const get = () => fallback(k, v);
         const own = () => Object.hasOwn(local, k);
+        const settingRange = range(k);
+        let value = local[k] ?? get();
+        if (
+          settingRange &&
+          (typeof value !== "number" || !Number.isFinite(value))
+        )
+          value = get();
+        if (settingRange && typeof value !== "number") value = settingRange[0];
         const input = field(
           grid,
           label,
-          local[k] ?? get(),
+          value,
           (value) => {
             attach();
             local[k] = value;
@@ -3743,7 +4058,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             for (const refresh of refreshers) refresh(input, local, k);
           },
           choice(k),
-          range(k),
+          settingRange,
           false,
           () =>
             context +
@@ -3764,6 +4079,10 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           context,
           () => {
             if (k === "scrollMode") delete local.hideOnScroll;
+            input.sync(get());
+            input.dispatchEvent(new Event("setting-reset"));
+            for (const refresh of refreshers) refresh(input, local, k);
+            return true;
           },
         );
         refreshers.push((changedInput, target, editedKey) => {
@@ -3781,22 +4100,25 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             input.sync(local[k] ?? get());
         });
       }
-      groupReset(
-        group,
-        "Reset " + title,
-        context +
-          " · Remove this section’s exceptions and follow " +
-          source +
-          ".",
-        () => {
-          replaceKeys(
-            local,
-            {},
-            list.map(([k]) => k),
-          );
-          if (list.some(([k]) => k === "scrollMode")) delete local.hideOnScroll;
-        },
-      );
+      if (!["Motion settings", "Animation speed patterns"].includes(title))
+        groupReset(
+          group,
+          "Reset " + title,
+          context +
+            " · Remove this section’s exceptions and follow " +
+            source +
+            ".",
+          () => {
+            replaceKeys(
+              local,
+              {},
+              list.map(([k]) => k),
+            );
+            if (list.some(([k]) => k === "scrollMode"))
+              delete local.hideOnScroll;
+          },
+        );
+      return group;
     };
     const themes = (
       parent,
@@ -3836,6 +4158,80 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     const basicStyles = buttonFields.filter(
       ([k]) => !themeKeys.includes(k) && !k.startsWith("dark"),
     );
+    const highlightEditor = (basics, cur, write) => {
+      const entity = this._hass?.states?.[cur.entity];
+      if (cur.entity) {
+        const domain = String(cur.entity).split(".")[0];
+        const known = {
+          binary_sensor: ["on", "off"],
+          switch: ["on", "off"],
+          light: ["on", "off"],
+          lock: ["locked", "unlocked", "locking", "unlocking", "jammed"],
+          cover: ["open", "closed", "opening", "closing"],
+          media_player: ["off", "on", "idle", "playing", "paused", "standby"],
+          person: ["home", "not_home"],
+          climate: [
+            "off",
+            "heat",
+            "cool",
+            "heat_cool",
+            "auto",
+            "dry",
+            "fan_only",
+          ],
+        };
+        const value = cur.activeState || "on";
+        const options = [
+          ...new Set(
+            [
+              entity?.state,
+              ...(entity?.attributes?.options || []),
+              ...(entity?.attributes?.hvac_modes || []),
+              ...(known[domain] || []),
+              value,
+            ].filter(Boolean),
+          ),
+        ];
+        const custom = el("div", basics);
+        custom.hidden = true;
+        field(custom, "Custom highlight state", value, (v) =>
+          write("activeState", v),
+        );
+        field(
+          basics,
+          "Highlight button when",
+          value,
+          (v) => {
+            custom.hidden = v !== "";
+            if (v) {
+              write("activeState", v);
+              this.dirty();
+            }
+          },
+          [
+            ...options.map((v) => [
+              v,
+              this._hass?.formatEntityState?.(
+                entity || { entity_id: cur.entity, attributes: {} },
+                v,
+              ) || v,
+            ]),
+            ["", "Custom state…"],
+          ],
+          null,
+          true,
+        );
+        basics.append(custom);
+      } else
+        el(
+          "p",
+          basics,
+          "Choose an entity to set when the button uses its active appearance.",
+        );
+      field(basics, "Spin when active", cur.spinWhenActive ?? false, (v) =>
+        write("spinWhenActive", v),
+      );
+    };
     const buttonEditor = (body, cur, local, store, id, inherited, context) => {
       const library = this._tab === "buttons";
       const resets = {};
@@ -3855,8 +4251,15 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             context,
           );
       };
+      if (!library && cur.entity) {
+        const highlighting = block(body, "Active highlighting");
+        highlightEditor(highlighting, cur, write);
+        const heading = highlighting.querySelector("summary");
+        actionReset(heading, "activeState", "Highlight state", "on");
+        actionReset(heading, "spinWhenActive", "Spin when active", false);
+      }
       const vis = block(body, "Visibility condition");
-      vis.open = !!cur.visibleWhen;
+      vis.open = library && !!cur.visibleWhen;
       el(
         "p",
         vis,
@@ -3977,7 +4380,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       vis.insertBefore(policy.closest(".field"), condition);
       showCondition();
       const actions = block(body, "Tap, hold & double-tap actions");
-      actions.open = true;
+      actions.open = library;
       const gestures = el("div", actions, undefined, "gestures");
       let routes;
       for (const [k, label] of [
@@ -3991,7 +4394,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         actionReset(d.querySelector("summary"), k, label + " action", {
           action: "none",
         });
-        d.open = true;
+        d.open = library;
         const controls = el("div", d),
           advanced = block(d, "Advanced action JSON"),
           t = el("textarea", advanced);
@@ -4971,81 +5374,184 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       this.preview = el("div", dock);
       if (category === "motion")
         this.motionLab({ body, field, button, el, dock });
-      if (!functionalPage) {
-        const collection = block(body, "Original Collection");
-        collection.open = true;
-        const tools = row(collection);
-        const select = field(
-          tools,
-          "Collection design",
-          category === "motion" ? "motion" : effectivePosition(),
-          () => {
+      const categoryLabel =
+        category === "configure" ? "configuration" : category;
+      const library = block(body, "Preset Library");
+      library.open = true;
+      const builtIns = builtInPresets(category);
+      const savedPresets = Object.entries(dft.presets).filter(
+        ([, preset]) => preset.category === category,
+      );
+      const choices = new Map([
+        ...builtIns.map((preset) => [preset.id, preset]),
+        ...savedPresets,
+      ]);
+      this._presetSelections ??= {};
+      const initial = this._presetSelections[category];
+      const presetBar = el("div", library, undefined, "preset-bar");
+      const select = field(
+        presetBar,
+        "Select preset",
+        choices.has(initial) ? initial : "",
+        () => {
+          this._presetSelections[category] = select.value;
+          if (this._tryOriginal) {
             this._tryOriginal = null;
+            sample.textContent = "Preview";
+          }
+          updatePresetActions();
+        },
+        [
+          ["", "Choose a preset"],
+          ...builtIns.map((preset) => [
+            preset.id,
+            "Original Collection · " + preset.name,
+          ]),
+          ...savedPresets.map(([key, preset]) => [key, preset.name]),
+        ],
+        null,
+        true,
+      );
+      const current = () => choices.get(select.value);
+      const custom = () => Object.hasOwn(dft.presets, select.value);
+      const destination = global ? null : id;
+      const summary = el("p", library, "", "muted");
+      const presetMenu = actionMenu(presetBar, "Manage presets");
+      const newPreset = (title, suggested, values) =>
+        ask(
+          title,
+          "Save this reusable " +
+            categoryLabel +
+            " preset in the draft. Use Save changes to keep it.",
+          (value) => {
+            const newKey = newId();
+            dft.presets[newKey] = { category, name: value, ...values() };
+            this._presetSelections[category] = newKey;
+            changed();
           },
-          category === "motion"
-            ? [["motion", "Original Motion"]]
-            : [
-                ["top", "Original Top Bar"],
-                ["bottom", "Original Bottom Bar"],
-              ],
-          null,
-          true,
+          { name: suggested },
         );
-        function effectivePosition() {
-          return scopeValues(dft, b).position === "top" ? "top" : "bottom";
-        }
-        const trial = button(tools, "Preview", () => {
-          this._tryOriginal = this._tryOriginal
-            ? null
-            : { id: global ? null : id, key: select.value, screen };
-          trial.textContent = this._tryOriginal ? "End preview" : "Preview";
-          this.drawPreview();
-        });
-        this._endSample = trial;
-        select.addEventListener(
-          "change",
-          () => (trial.textContent = "Preview"),
+      button(presetMenu, "Save current settings as preset", () =>
+        newPreset("Save preset", name + " " + categoryLabel, () =>
+          capturePreset(dft, global ? null : b, category, screen),
+        ),
+      );
+      const duplicatePreset = button(presetMenu, "Duplicate preset", () => {
+        const preset = current();
+        if (preset)
+          newPreset("Duplicate preset", preset.name + " copy", () => ({
+            base: clone(preset.base),
+            ...(preset.screens ? { screens: clone(preset.screens) } : {}),
+          }));
+      });
+      const editPreset = (title, text, fn, options) => {
+        const preset = current(),
+          presetId = select.value;
+        if (!preset || !custom()) return;
+        ask(
+          title,
+          preset.name + " · " + text,
+          (value) => {
+            fn(preset, presetId, value);
+            changed();
+          },
+          options,
         );
-        const apply = (asGlobal, restore) => {
-          const title = restore
-            ? "Restore original"
-            : asGlobal
-              ? "Apply to Global Defaults"
-              : "Apply preset";
-          const key = select.value;
+      };
+      const editing = [
+        button(presetMenu, "Rename preset", () =>
+          editPreset(
+            "Rename preset",
+            "Change its name in the draft.",
+            (p, id, value) => {
+              p.name = value;
+            },
+            { name: current()?.name || "" },
+          ),
+        ),
+        button(presetMenu, "Update preset", () =>
+          editPreset(
+            "Update preset",
+            "Replace its saved values with this panel’s current values.",
+            (p, key) => {
+              dft.presets[key] = {
+                category,
+                name: p.name,
+                ...capturePreset(dft, global ? null : b, category, screen),
+              };
+            },
+          ),
+        ),
+        button(
+          presetMenu,
+          "Delete preset",
+          () =>
+            editPreset(
+              "Delete preset",
+              "Remove this preset from the draft. Applied settings stay in place.",
+              (p, key) => {
+                delete dft.presets[key];
+              },
+              { danger: true },
+            ),
+          "danger",
+        ),
+      ];
+      const problem = (preset) =>
+        category === "configure"
+          ? missingPresetButtons(dft, preset, screen)
+          : [];
+      const sample = button(presetBar, "Preview", () => {
+        const preset = current();
+        if (!preset || problem(preset).length) return;
+        this._tryOriginal = this._tryOriginal
+          ? null
+          : { id: destination, category, preset, screen };
+        sample.textContent = this._tryOriginal ? "End preview" : "Preview";
+        this.drawPreview();
+      });
+      this._endSample = sample;
+      const apply = button(
+        presetBar,
+        "Apply preset",
+        () => {
+          const preset = current();
+          if (!preset || problem(preset).length) return;
           ask(
-            title,
-            select.selectedOptions[0].textContent +
-              " · " +
-              (asGlobal ? "Global Defaults" : name) +
+            "Apply preset",
+            preset.name +
+              " → " +
+              name +
               " · " +
               (screen || "all screens") +
               ". Replace " +
-              category +
-              " customizations in this draft. " +
-              (asGlobal || global
-                ? "Inheriting bars will change after saving. "
+              categoryLabel +
+              " settings in the draft. " +
+              (global && !functionalPage
+                ? "Inheriting bars will use these defaults after you save. "
                 : "") +
-              "Buttons, actions, visibility and other categories stay intact.",
+              "Use Save changes to persist the result.",
             () => {
-              applyOriginal(dft, global || asGlobal ? null : id, key, screen);
+              applyPanelPreset(dft, destination, category, preset, screen);
               changed();
             },
-            { confirm: title, danger: restore },
           );
-        };
-        button(tools, "Apply preset", () => apply(false, false), "primary");
-        button(tools, "Restore original", () => apply(false, true));
-        if (!global)
-          button(tools, "Apply to Global Defaults", () => apply(true, false));
-        el(
-          "p",
-          collection,
-          category === "motion"
-            ? "Fade for one second. Return after 1.5 seconds of stillness. Inline bars stay visible."
-            : "Mobile bars float. Tablet and desktop bars sit inline. Use Preview screen to compare them.",
-        );
+        },
+        "primary",
+      );
+      function updatePresetActions() {
+        const preset = current();
+        const missing = preset ? problem(preset) : [];
+        sample.disabled = apply.disabled = !preset || !!missing.length;
+        duplicatePreset.disabled = !preset;
+        for (const action of editing) action.disabled = !custom();
+        summary.textContent = missing.length
+          ? "Unavailable buttons · " + missing.join(", ")
+          : preset && !custom()
+            ? "Built-in definition. Apply to restore its original values, or duplicate to edit."
+            : "Preview temporarily. Apply edits the draft.";
       }
+      updatePresetActions();
       const parent = global && !functionalPage ? dft[category] : b;
       const layers = global && !functionalPage ? dft.screenDefaults : b.screens;
       const local = screen ? layers?.[screen] || {} : parent;
@@ -5141,7 +5647,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           "primary",
         );
         if (!global) {
-          const menu = block(body, "Manage " + name);
+          const menu = actionMenu(quick, "Manage selected bar");
           button(menu, "Rename", () =>
             ask(
               "Rename bar",
@@ -5280,9 +5786,9 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             : "Each placement follows its shared button until you edit it here. Use spacing to group adjacent buttons.",
         );
         const pair = el("div", body, undefined, "paired");
-        fields(
+        const spacing = fields(
           pair,
-          "Arrangement",
+          "Button spacing",
           local,
           {
             distribution: screen
@@ -5295,7 +5801,13 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           attach,
           true,
         );
-        const order = block(pair, "Buttons & order");
+        const manualControls = el(
+          "div",
+          spacing,
+          undefined,
+          "manual-positions",
+        );
+        const order = block(pair, "Button Order");
         order.open = true;
         if (screen && local.placements)
           groupReset(
@@ -5308,7 +5820,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
               delete local.placements;
             },
           );
-        const positions = local.placements ?? b.placements ?? [];
+        let positions = [...(local.placements ?? b.placements ?? [])];
         const arrange = (list) => {
           attach();
           local.placements = list;
@@ -5316,18 +5828,68 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           changed();
         };
         const cats = catalogNow();
-        const anchors = new Map();
+        const anchors = new Map(),
+          orderRows = new Map(),
+          placementPanels = new Map();
+        const orderedButtons = el("div", order);
+        const reorder = (pid, delta) => {
+          const index = positions.findIndex((place) => place.id === pid);
+          if (index + delta < 0 || index + delta >= positions.length) return;
+          const next = positions.slice();
+          const [place] = next.splice(index, 1);
+          next.splice(index + delta, 0, place);
+          attach();
+          positions = local.placements = next;
+          local.buttons = next.map((place) => place.key);
+          // Move existing editors instead of rebuilding the dashboard or closing
+          // their disclosures. Stable placement IDs keep all overrides attached.
+          const active = root.activeElement;
+          const scrolls = [];
+          for (
+            let layer = this.parentNode;
+            layer;
+            layer = layer.parentNode || layer.host
+          )
+            if (layer.scrollTop) scrolls.push([layer, layer.scrollTop]);
+          next.forEach(({ id }, index) => {
+            const entry = orderRows.get(id);
+            orderedButtons.append(entry.row);
+            anchors.get(id) && manualControls.append(anchors.get(id));
+            placementPanels.get(id) && details.append(placementPanels.get(id));
+            const input = anchors.get(id)?.querySelector('input[type="range"]');
+            if (input) {
+              const configured =
+                local.exceptions?.[id]?.anchorPercent ??
+                (screen ? b.exceptions?.[id]?.anchorPercent : undefined) ??
+                cats[next[index].key]?.anchorPercent;
+              input.sync(configured ?? (100 * (index + 0.5)) / next.length);
+            }
+            for (const [direction, control] of entry.moves) {
+              const label =
+                "Move " + (index + 1) + (direction < 0 ? " up" : " down");
+              control.disabled = !next[index + direction];
+              control.title = label;
+              control.setAttribute("aria-label", label);
+            }
+          });
+          this.dirty();
+          this.drawPreview();
+          active?.focus({ preventScroll: true });
+          for (const [layer, top] of scrolls) layer.scrollTop = top;
+        };
         const updateAnchors = () => {
-          const active =
-            (local.distribution ?? effective.distribution ?? "space-evenly") ===
-            "manual";
+          const active = distribution.value === "manual";
           for (const area of anchors.values()) area.hidden = !active;
         };
-        pair
-          .querySelector('select[aria-label="Button distribution"]')
-          .addEventListener("change", updateAnchors);
+        const distribution = pair.querySelector(
+          'select[aria-label="Button distribution"]',
+        );
+        for (const event of ["change", "setting-reset"])
+          distribution.addEventListener(event, updateAnchors);
         positions.forEach(({ key, id: pid }, i) => {
-          const r = row(order);
+          const r = row(orderedButtons);
+          const moves = [];
+          orderRows.set(pid, { row: r, moves });
           const icon = el("ha-icon", r);
           icon.icon = cats[key]?.icon;
 
@@ -5337,11 +5899,9 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             [1, "down"],
           ]) {
             const move = button(r, "Move " + (i + 1) + " " + icon, () => {
-              const list = positions.slice();
-              list.splice(i, 1);
-              list.splice(i + delta, 0, positions[i]);
-              arrange(list);
+              reorder(pid, delta);
             });
+            moves.push([delta, move]);
             move.disabled = !positions[i + delta];
             iconButton(move, "mdi:arrow-" + icon);
           }
@@ -5361,7 +5921,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             ),
           );
           iconButton(remove, "mdi:minus-circle-outline");
-          anchors.set(pid, el("div", order));
+          anchors.set(pid, el("div", manualControls));
         });
         const r = row(order),
           select = el("select", r);
@@ -5370,13 +5930,17 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         button(r, "Add button", () =>
           arrange([...positions, { key: select.value, id: newId() }]),
         ).disabled = !select.options.length;
-        const details = block(body, "Individual button placements");
+        const details = block(
+          body,
+          "Individual button placement & settings overrides",
+        );
         updateAnchors();
         positions.forEach(({ key, id: pid }, i) => {
           const shared = cats[key];
           if (!shared) return;
-          const title = (shared.name || key) + " · " + (i + 1);
+          const title = shared.name || key;
           const panel = block(details, title);
+          placementPanels.set(pid, panel);
           panel.dataset.sectionKey = details.dataset.sectionKey + "/" + pid;
           const inherited = {
             ...buttonDefaults(effective),
@@ -5392,11 +5956,13 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
             ? "parent placement or Button Library"
             : "Button Library and bar defaults";
           const here = context + " · " + title;
-          const icon = el("ha-icon", panel.querySelector("summary"));
+          const heading = panel.querySelector("summary");
+          const icon = el("ha-icon", heading);
           icon.icon = shared.icon;
+          heading.insertBefore(icon, heading.firstChild);
           fields(
             anchors.get(pid),
-            "Position · " + title,
+            title,
             props,
             inherited,
             [
@@ -5525,6 +6091,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         const renderFields = (title, list, open) =>
           fields(body, title, local, base, list, source, context, attach, open);
         if (category === "appearance") {
+          button(quick, "Screen-size definitions", () => switchTab("settings"));
           renderFields(
             "Position & visibility",
             [
@@ -5562,16 +6129,26 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           renderFields("Button defaults", [
             ["buttonWidth", "Button width (px, 0 = auto)", 0],
             ["showLabels", "Show labels"],
-            ["buttonBackground", "Button backgrounds"],
+            ["buttonBackground", "Fill button backgrounds", true],
+            ["transparentButtons", "Keep all buttons transparent", false],
             ...basicStyles.filter(([k]) => k !== "show_background"),
           ]);
           themes(body, local, base, source, context, attach, true);
-        } else
+        } else {
+          const patterns = ["hideEasing", "showEasing"];
           renderFields(
             "Motion settings",
-            visualFields.filter(([k]) => motionKeys.includes(k)),
+            visualFields.filter(
+              ([key]) => motionKeys.includes(key) && !patterns.includes(key),
+            ),
             true,
           );
+          renderFields(
+            "Animation speed patterns",
+            visualFields.filter(([key]) => patterns.includes(key)),
+            true,
+          );
+        }
       }
 
       if (screen) {
@@ -5644,7 +6221,6 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           }
         },
       );
-      this.drawPreview();
     } else if (this._tab === "buttons") {
       const top = row(body);
       el("h3", top, "Shared buttons", "grow");
@@ -5675,11 +6251,13 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         keys = Object.keys(cats);
       if (!keys.includes(this._button)) this._button = keys[0];
       if (keys.length) {
-        const library = el("div", body, undefined, "fields");
+        const library = el("div", body, undefined, "library-picker");
         const id = this._button,
           cur = cats[id];
+        const libraryActions = actionMenu(top, "Manage selected button");
         this.preview = el("div", dock);
         const pick = button(library, (cur.name || id) + " ▾", () => {
+          library.querySelector(".popup")?.remove();
           const menu = el("div", library, undefined, "popup");
           menu.hidden = true;
           menu.setAttribute("popover", "auto");
@@ -5720,7 +6298,20 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           search.oninput = filter;
           search.onkeydown = (e) => {
             if (e.key === "Enter") results.querySelector("button")?.click();
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              results.querySelector("button")?.focus();
+            }
           };
+          results.addEventListener("keydown", (event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            const options = [...results.querySelectorAll("button")];
+            const next =
+              options.indexOf(event.target) +
+              (event.key === "ArrowDown" ? 1 : -1);
+            (options[next] || (next < 0 ? search : options.at(-1)))?.focus();
+          });
           filter();
           openPopup(pick, menu);
           search.focus();
@@ -5729,7 +6320,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           });
         });
         pick.setAttribute("aria-label", "Select button");
-        button(top, "Duplicate", () =>
+        button(libraryActions, "Duplicate", () =>
           ask(
             "Duplicate button",
             "Copy " + (cur.name || id) + " as an independent library button.",
@@ -5760,7 +6351,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           this.draft.buttons[id][k] = v;
         };
 
-        button(top, "Rename", () =>
+        button(libraryActions, "Rename", () =>
           ask(
             "Rename button",
             "Update " + (cur.name || id) + " wherever its label is inherited.",
@@ -5811,75 +6402,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           "Registry association · " + (cur.entityRegistryId || "None"),
           "muted",
         );
-        const entity = this._hass?.states?.[cur.entity];
-        if (cur.entity) {
-          const domain = cur.entity.split(".")[0];
-          const known = {
-            binary_sensor: ["on", "off"],
-            switch: ["on", "off"],
-            light: ["on", "off"],
-            lock: ["locked", "unlocked", "locking", "unlocking", "jammed"],
-            cover: ["open", "closed", "opening", "closing"],
-            media_player: ["off", "on", "idle", "playing", "paused", "standby"],
-            person: ["home", "not_home"],
-            climate: [
-              "off",
-              "heat",
-              "cool",
-              "heat_cool",
-              "auto",
-              "dry",
-              "fan_only",
-            ],
-          };
-          const value = cur.activeState || "on";
-          const options = [
-            ...new Set(
-              [
-                entity?.state,
-                ...(entity?.attributes?.options || []),
-                ...(entity?.attributes?.hvac_modes || []),
-                ...(known[domain] || []),
-                value,
-              ].filter(Boolean),
-            ),
-          ];
-          const custom = el("div", basics);
-          custom.hidden = true;
-          field(custom, "Custom highlight state", value, (v) =>
-            write("activeState", v),
-          );
-          field(
-            basics,
-            "Highlight button when",
-            value,
-            (v) => {
-              custom.hidden = v !== "";
-              if (v) write("activeState", v);
-            },
-            [
-              ...options.map((v) => [
-                v,
-                this._hass?.formatEntityState?.(
-                  entity || { entity_id: cur.entity, attributes: {} },
-                  v,
-                ) || v,
-              ]),
-              ["", "Custom state…"],
-            ],
-            null,
-            true,
-          );
-          basics.append(custom);
-        } else
-          el(
-            "p",
-            basics,
-            "Choose an entity to set when the button uses its active appearance.",
-          );
-        field(basics, "Spin when active", cur.spinWhenActive ?? false, (v) =>
-          write("spinWhenActive", v),
-        );
+        highlightEditor(basics, cur, write);
 
         const base = {
           ...buttonDefaults(scopeValues(dft)),
@@ -5919,7 +6442,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         );
         this.drawPreview();
         button(
-          body,
+          libraryActions,
           "Delete button",
           () => {
             const used = [
@@ -6195,8 +6718,9 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           ),
         "primary",
       );
-      promotion?.(footer);
-      button(footer, "Reload / discard", () =>
+      const saveMenu = actionMenu(footer, "More save actions");
+      promotion?.(saveMenu);
+      button(saveMenu, "Reload / discard", () =>
         this._dirty
           ? ask(
               "Discard changes",
@@ -6213,7 +6737,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
         "Use the dashboard editor’s Save button to apply these changes.",
       );
     this.statusEl = el("div", card, undefined, "status");
-    for (const d of root.querySelectorAll("details[data-section-key]"))
+    for (const d of tree.querySelectorAll("details[data-section-key]"))
       if (prior?.has(d.dataset.sectionKey))
         d.open = prior.get(d.dataset.sectionKey);
     const clearance = el("div", card);
@@ -6225,12 +6749,11 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
           this._pinned && dock.classList.contains("pinned"),
         ) + "px";
     };
-    resize();
     if (typeof ResizeObserver !== "undefined") {
       this._previewObserver = new ResizeObserver(resize);
       this._previewObserver.observe(dock);
     }
-    for (const n of root.querySelectorAll(
+    for (const n of tree.querySelectorAll(
       "textarea,input[type=file],select:not([aria-label])",
     )) {
       const title =
@@ -6267,6 +6790,11 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       l.htmlFor = n.id ||= newId();
       info(group, title);
     }
+    // Construct disconnected, then swap once. A partial tree temporarily shrinks the
+    // dashboard and lets the browser clamp its scroll offset.
+    root.replaceChildren(tree);
+    this.drawPreview();
+    resize();
     if (prior && focused) {
       const next = root.querySelectorAll(
         "input,button,select,textarea,ha-selector",
@@ -6274,13 +6802,26 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       if (next?.textContent === focused.textContent)
         next.focus({ preventScroll: true });
     }
-    for (const [n, y] of scrolls) n.scrollTop = y;
+    this.restoreScroll(scrolls);
     this.status();
+  }
+  syncRepeat() {
+    if (!this.repeatButton) return;
+    const label = this._repeat
+      ? "Stop repeating animation"
+      : "Repeat animation";
+    this.repeatButton.setAttribute("aria-pressed", String(!!this._repeat));
+    this.repeatButton.setAttribute("aria-label", label);
+    this.repeatButton.title = label;
+    this.repeatButton.querySelector("ha-icon").icon = this._repeat
+      ? "mdi:stop"
+      : "mdi:repeat";
   }
   stopLab() {
     clearTimeout(this._cycleTimer);
     clearTimeout(this._repeatTimer);
     this._repeat = false;
+    this.syncRepeat();
     this.lab?.dispose();
     this.lab = null;
   }
@@ -6377,17 +6918,34 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
       [
         "Repeat animation",
         () => {
+          if (this._repeat) {
+            this.drawPreview();
+            return;
+          }
           this._repeat = true;
+          this.syncRepeat();
           this.cycle();
         },
       ],
       ["Reset to visible", () => this.drawPreview()],
     ]) {
       const control = button(tools, label, () => {
-        if (this.lab && this.lab.options.mode !== "always") fn();
+        if (this.lab && this.lab.options.mode !== "always") {
+          if (label !== "Repeat animation") {
+            clearTimeout(this._repeatTimer);
+            clearTimeout(this._cycleTimer);
+            this._repeat = false;
+            this.syncRepeat();
+          }
+          fn();
+        }
       });
       iconButton(control, "mdi:" + symbols.shift());
-      if (label === "Test complete cycle") control.className = "primary";
+      if (label === "Repeat animation") {
+        this.repeatButton = control;
+        this.syncRepeat();
+      }
+      if (label === "Test complete cycle") control.classList.add("primary");
     }
     const simulator = el("div", body);
     simulator.style.cssText =
@@ -6405,7 +6963,14 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
     this.stopLab();
     const trial = this._tryOriginal,
       draft = trial ? clone(this.draft) : this.draft;
-    if (trial) applyOriginal(draft, trial.id, trial.key, trial.screen);
+    if (trial)
+      applyPanelPreset(
+        draft,
+        trial.id,
+        trial.category,
+        trial.preset,
+        trial.screen,
+      );
     const bp = draft.breakpoints || {},
       screen = this._previewScreen || "mobile";
 
