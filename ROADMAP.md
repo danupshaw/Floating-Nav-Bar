@@ -1,5 +1,9 @@
 # Roadmap
 
+## 0.5.0 — Dashboard protection and editor reliability
+
+Verify an upgrade on a disposable Home Assistant installation, including earlier backup import, native action targeting and account-scoped recovery after restart. Check pinned previews and the first edit after repeated foregrounding on the Companion App. Confirm the numbered Marketplace update separately from GitHub publication.
+
 ## 0.4.1 — Navigation, actions and transparent buttons
 
 Verify the native Home Assistant action editor and device capability filtering on a live test installation, plus Companion App foreground resume.

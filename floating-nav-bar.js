@@ -1,5 +1,5 @@
 /* Floating Nav Bar 0.4.1 — Navigation Management Center */
-const VERSION = "0.4.1";
+const VERSION = "0.5.0";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -815,7 +815,27 @@ function resolve(settings = {}, config = {}, width = 1024) {
   }
   return x;
 }
-function safeButton(b, states, opts, i) {
+function hasActionTarget(target) {
+  return ["entity_id", "device_id", "area_id", "floor_id", "label_id"].some(
+    (key) => {
+      const value = target?.[key];
+      return Array.isArray(value) ? value.length : !!value;
+    },
+  );
+}
+function compatibleActionEntity(entity, service) {
+  const filters = [service?.target?.entity].flat().filter(Boolean);
+  return (
+    !!entity &&
+    (!filters.length ||
+      filters.some(
+        (filter) =>
+          !filter.domain ||
+          [filter.domain].flat().includes(entity.split(".")[0]),
+      ))
+  );
+}
+function safeButton(b, states, opts, i, services) {
   const {
     key,
     placementId,
@@ -864,16 +884,29 @@ function safeButton(b, states, opts, i) {
   for (const key of ["tap_action", "double_tap_action", "hold_action"]) {
     const { targetSource, ...action } = out[key] || { action: "none" };
     const service = ["perform-action", "call-service"].includes(action.action);
+    const [domain, name] = (
+      action.perform_action ||
+      action.service ||
+      ""
+    ).split(".");
+    const metadata = services?.[domain]?.[name];
     if (service && targetSource === "associated") {
-      if (!exists) {
+      if (!exists || !compatibleActionEntity(raw.entity, metadata)) {
         out[key] = { action: "none" };
         continue;
       }
       action.target = { entity_id: raw.entity };
       for (const field of ["data", "service_data"])
-        if (action[field] && Object.hasOwn(action[field], "entity_id")) {
+        if (action[field]) {
           action[field] = { ...action[field] };
-          delete action[field].entity_id;
+          for (const key of [
+            "entity_id",
+            "device_id",
+            "area_id",
+            "floor_id",
+            "label_id",
+          ])
+            delete action[field][key];
         }
     } else if (
       !exists &&
@@ -883,8 +916,9 @@ function safeButton(b, states, opts, i) {
         service &&
         (targetSource === "independent" ||
           action.target ||
-          action.data?.entity_id ||
-          action.service_data?.entity_id)
+          [action.data, action.service_data].some((data) =>
+            hasActionTarget(data),
+          ))
       )
     ) {
       out[key] = { action: "none" };
@@ -892,12 +926,10 @@ function safeButton(b, states, opts, i) {
     }
     if (
       service &&
-      targetSource === "independent" &&
-      !Object.values(action.target || {}).some((value) =>
-        Array.isArray(value) ? value.length : !!value,
-      ) &&
-      !action.data?.entity_id &&
-      !action.service_data?.entity_id
+      (targetSource === "independent" || metadata?.target) &&
+      ![action.target, action.data, action.service_data].some((data) =>
+        hasActionTarget(data),
+      )
     ) {
       out[key] = { action: "none" };
       continue;
@@ -998,32 +1030,10 @@ const dashboardRequest = (path, type = "lovelace/config") => ({
 // Keep recovery snapshots off the shared settings dashboard.
 const vaultPath = "floating-nav-recovery";
 const sameConfig = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const vaultKeys = new WeakMap();
 const encodeBytes = (bytes) =>
   btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
 const decodeBytes = (value) =>
   Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
-async function unlockVault(hass, phrase, validate = true) {
-  if (!hass.user?.is_admin) throw Error("Administrator access required.");
-  if (phrase.length < 16)
-    throw Error("Use a recovery passphrase of at least 16 characters.");
-  const material = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(phrase),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
-  const session = { material };
-  const token = hass.connection || hass;
-  vaultKeys.set(token, session);
-  try {
-    if (validate) await dashboardHistory(hass);
-  } catch (e) {
-    vaultKeys.delete(token);
-    throw e;
-  }
-}
 async function recoveryKey(session, salt) {
   const id = encodeBytes(salt);
   if (session.salt === id && session.key) return session.key;
@@ -1072,18 +1082,97 @@ async function openHistory(session, value) {
   }
 }
 
-async function dashboardHistory(hass, create = false) {
-  if (!hass.user?.is_admin) throw Error("Administrator access required.");
-  const session = vaultKeys.get(hass.connection || hass);
-  if (!session || !globalThis.isSecureContext)
+async function previousDashboardBackups(hass, phrase) {
+  if (!hass.user?.is_admin || !globalThis.isSecureContext)
     throw Error(
-      "Unlock dashboard backups on a secure Home Assistant connection first.",
+      "Use an administrator account on a secure Home Assistant connection.",
     );
   const rows = await hass.callWS({ type: "lovelace/dashboards/list" });
-  let vault = rows.find((row) => row.url_path === vaultPath);
-  const targets = rows.filter(
-    (row) => row.mode === "storage" && row.url_path !== vaultPath,
+  if (
+    !rows.some(
+      (row) =>
+        row.url_path === vaultPath &&
+        row.mode === "storage" &&
+        row.require_admin === true,
+    )
+  )
+    throw Error("Earlier recovery dashboard is unavailable.");
+  const original = await hass.callWS({
+    ...dashboardRequest(vaultPath),
+    force: true,
+  });
+  if (
+    Array.isArray(original.floatingNavHistory) &&
+    !original.floatingNavEncrypted
+  )
+    return original.floatingNavHistory;
+  if (!original.floatingNavEncrypted)
+    throw Error("No earlier dashboard backups were found.");
+  if (phrase.length < 16)
+    throw Error("Enter the recovery passphrase used to create these backups.");
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(phrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
   );
+  return openHistory({ material }, original.floatingNavEncrypted);
+}
+// HA opens this store using the authenticated connection's user ID. Each
+// transaction uses a separate entry so independent devices cannot replace
+// one another's new backups. Key material stays inside that same account.
+const recoveryPrefix = "floating_nav.recovery.v1.";
+async function dashboardHistory(hass) {
+  if (!hass.user?.is_admin) throw Error("Administrator access required.");
+  if (!globalThis.isSecureContext)
+    throw Error(
+      "Use a secure Home Assistant connection for dashboard backups.",
+    );
+  const account = async (key) => {
+    const result = await hass.callWS({
+      type: "frontend/get_user_data",
+      ...(key ? { key } : {}),
+    });
+    if (!Object.hasOwn(result || {}, "value"))
+      throw Error("Home Assistant recovery storage is unavailable.");
+    return result.value;
+  };
+  const [all, rows] = await Promise.all([
+    account(),
+    hass.callWS({ type: "lovelace/dashboards/list" }),
+  ]);
+  if (!all || typeof all !== "object" || Array.isArray(all))
+    throw Error("Invalid Home Assistant recovery storage response.");
+  const original = new Map();
+  const entries = await Promise.all(
+    Object.entries(all)
+      .filter(([key, value]) => key.startsWith(recoveryPrefix) && value != null)
+      .map(async ([key, value]) => {
+        const cryptoKey = await crypto.subtle.importKey(
+          "raw",
+          decodeBytes(value.key),
+          "AES-GCM",
+          false,
+          ["decrypt"],
+        );
+        const [record] = await openHistory(
+          { key: cryptoKey, salt: value.salt },
+          value,
+        );
+        if (
+          !record?.id ||
+          key !== recoveryPrefix + record.id ||
+          !record.target?.id ||
+          !Array.isArray(record.before?.views) ||
+          !Array.isArray(record.after?.views)
+        )
+          throw Error("A stored dashboard backup is invalid.");
+        original.set(record.id, { record, value });
+        return record;
+      }),
+  );
+  const records = clone(entries).sort((a, b) => b.date.localeCompare(a.date));
   const read = (path) =>
     hass.callWS({ ...dashboardRequest(path), force: true });
   const save = async (path, config) => {
@@ -1096,81 +1185,81 @@ async function dashboardHistory(hass, create = false) {
         "Dashboard readback mismatch. Review recovery before continuing.",
       );
   };
-  const initial = {
-    views: [{ title: "Floating Nav Bar recovery", cards: [] }],
+  const commit = async () => {
+    const next = new Map(records.map((record) => [record.id, record]));
+    for (const id of new Set([...original.keys(), ...next.keys()])) {
+      const old = original.get(id),
+        record = next.get(id);
+      if (sameConfig(old?.record, record)) continue;
+      const key = recoveryPrefix + id;
+      let value = null;
+      if (record) {
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        const salt = crypto.getRandomValues(new Uint8Array(16));
+        const cryptoKey = await crypto.subtle.importKey(
+          "raw",
+          bytes,
+          "AES-GCM",
+          false,
+          ["encrypt"],
+        );
+        value = {
+          ...(await sealHistory(
+            { key: cryptoKey, salt: encodeBytes(salt) },
+            [record],
+            salt,
+          )),
+          key: encodeBytes(bytes),
+        };
+      }
+      if (!sameConfig(await account(key), old?.value ?? null))
+        throw Error("Recovery history changed. Inspect again.");
+      await hass.callWS({ type: "frontend/set_user_data", key, value });
+      if (!sameConfig(await account(key), value))
+        throw Error("Recovery backup could not be verified.");
+    }
   };
-  if (!vault && create) {
-    vault = await hass.callWS({
-      type: "lovelace/dashboards/create",
-      url_path: vaultPath,
-      mode: "storage",
-      require_admin: true,
-      show_in_sidebar: false,
-      title: "Floating Nav Bar recovery",
-    });
-    if (
-      vault.require_admin !== true ||
-      vault.url_path !== vaultPath ||
-      vault.mode !== "storage"
-    )
-      throw Error("Private recovery storage could not be verified.");
-    initial.floatingNavEncrypted = await sealHistory(
-      session,
-      [],
-      crypto.getRandomValues(new Uint8Array(16)),
-    );
-    await save(vaultPath, initial);
-  }
-  if (vault && (vault.require_admin !== true || vault.mode !== "storage"))
-    throw Error("Recovery requires a dedicated administrator-only dashboard.");
-  const original = vault ? await read(vaultPath) : initial;
-  if (
-    vault &&
-    !original.floatingNavEncrypted &&
-    !Array.isArray(original.floatingNavHistory)
-  )
-    throw Error("Recovery path already in use. No changes made.");
-  const records = original.floatingNavEncrypted
-    ? await openHistory(session, original.floatingNavEncrypted)
-    : clone(original.floatingNavHistory || []);
-  const salt = original.floatingNavEncrypted
-    ? decodeBytes(original.floatingNavEncrypted.salt)
-    : crypto.getRandomValues(new Uint8Array(16));
-  const needsSealing = !!vault && !original.floatingNavEncrypted;
-  async function commit() {
-    if (!vault || !sameConfig(original, await read(vaultPath)))
-      throw Error("Recovery history changed. Inspect again.");
-    const next = {
-      ...original,
-      floatingNavEncrypted: await sealHistory(session, records, salt),
-    };
-    delete next.floatingNavHistory;
-    const latest = await hass.callWS({ type: "lovelace/dashboards/list" });
-    if (
-      !latest.some(
-        (row) =>
-          row.id === vault.id &&
-          row.url_path === vaultPath &&
-          row.require_admin === true &&
-          row.mode === "storage",
-      ) ||
-      !sameConfig(original, await read(vaultPath))
-    )
-      throw Error(
-        "Recovery history or dashboard permissions changed. Inspect again.",
-      );
-    await save(vaultPath, next);
-  }
   return {
-    targets,
-    needsSealing,
     rows: rows.filter((row) => row.url_path !== vaultPath),
+    targets: rows.filter(
+      (row) => row.mode === "storage" && row.url_path !== vaultPath,
+    ),
+    legacy: rows.some((row) => row.url_path === vaultPath),
     records,
-    commit,
     read,
     save,
+    commit,
   };
 }
+
+function canDeleteRecovery(record, records) {
+  return (
+    !!record &&
+    !record.protected &&
+    ["accepted", "restored", "resolved"].includes(record.status) &&
+    !records.some((row) => row.status === "pending" && row.undoId === record.id)
+  );
+}
+async function deleteRecovery(hass, ids) {
+  const history = await dashboardHistory(hass);
+  for (const id of ids) {
+    if (
+      !canDeleteRecovery(
+        history.records.find((r) => r.id === id),
+        history.records,
+      )
+    )
+      throw Error("A selected backup is unavailable or protected by recovery.");
+  }
+  const deleting = new Set(ids);
+  history.records.splice(
+    0,
+    history.records.length,
+    ...history.records.filter((r) => !deleting.has(r.id)),
+  );
+  await history.commit();
+}
+
 function dashboardCards(view, visit, path = []) {
   if (!view || typeof view !== "object") return;
   if (view.type === "custom:floating-nav-bar") visit(view, path);
@@ -1302,9 +1391,15 @@ async function changeDashboard(
   undoId,
   details = {},
 ) {
-  const history = await dashboardHistory(hass, true);
+  const history = await dashboardHistory(hass);
   const path = target.url_path;
-  if (history.needsSealing) throw Error("Encrypt existing backups first.");
+  if (
+    undoId &&
+    !history.records.some(
+      (record) => record.id === undoId && record.target.id === target.id,
+    )
+  )
+    throw Error("The selected recovery backup is no longer available.");
   if (
     !history.targets.some((t) => t.id === target.id && t.url_path === path) ||
     !sameConfig(await history.read(path), before)
@@ -1344,7 +1439,11 @@ async function changeDashboard(
   const check = await dashboardHistory(hass);
   if (
     !check.targets.some((t) => t.id === target.id && t.url_path === path) ||
-    !sameConfig(check.records[0], record) ||
+    !sameConfig(
+      check.records.find((entry) => entry.id === record.id),
+      record,
+    ) ||
+    (undoId && !check.records.some((entry) => entry.id === undoId)) ||
     !sameConfig(await check.read(path), before)
   )
     throw Error("Backup or dashboard changed. Target left unchanged.");
@@ -1373,7 +1472,7 @@ async function updateRecovery(hass, id, update) {
   update(history.records[index], history.records, index);
   await history.commit();
 }
-async function acceptDashboard(hass, id, retention = 5) {
+async function acceptDashboard(hass, id) {
   const history = await dashboardHistory(hass),
     record = history.records.find((r) => r.id === id);
   if (
@@ -1387,24 +1486,6 @@ async function acceptDashboard(hass, id, retention = 5) {
   record.status = "accepted";
   const undone = history.records.find((r) => r.id === record.undoId);
   if (undone) undone.status = "restored";
-  const needed = new Set(
-    history.records
-      .filter((row) => row.status === "pending")
-      .map((row) => row.undoId),
-  );
-  const eligible = history.records.filter(
-    (row) =>
-      row.target.id === record.target.id &&
-      row.id !== id &&
-      ["accepted", "restored", "resolved"].includes(row.status) &&
-      !row.protected &&
-      !needed.has(row.id),
-  );
-  const count =
-    Math.max(1, Math.min(50, Number(retention) || 5)) -
-    (record.protected || needed.has(id) ? 0 : 1);
-  for (const old of eligible.slice(count))
-    history.records.splice(history.records.indexOf(old), 1);
   await history.commit();
 }
 
@@ -1955,7 +2036,7 @@ class FloatingNavBar extends HTMLElement {
       .map((b) => bindIdentity(b, entries))
       .filter((b) => !b.visibleWhen || conditionMet(b.visibleWhen, states));
     const sub = items.map((x, i) => {
-      const button = safeButton(x, states, o, i);
+      const button = safeButton(x, states, o, i, this._hass?.services);
       for (const k of gestures)
         button[k] = followDashboard(button[k], dashboards);
       return button;
@@ -2776,50 +2857,10 @@ function openPopup(anchor, menu) {
     options,
   );
 }
-function showPalette(anchor, apply) {
-  const menu = document.createElement("div");
-  menu.className = "popup";
-  menu.hidden = true;
-  menu.setAttribute("popover", "auto");
-  anchor.parentNode.querySelector(".popup")?.remove();
-  anchor.after(menu);
-  // Older clients can expose theme variables without registering the UI selector.
-  const names = new Set([
-    "primary",
-    "accent",
-    "red",
-    "orange",
-    "yellow",
-    "green",
-    "blue",
-    "purple",
-    "black",
-    "white",
-  ]);
-  for (const key of getComputedStyle(anchor))
-    if (/^--[a-z-]+-color$/.test(key)) names.add(key.slice(2, -6));
-  for (const name of names) {
-    const value = themeHex(anchor, name);
-    if (!value) continue;
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "palette-row";
-    b.setAttribute(
-      "aria-selected",
-      String(
-        value.toLowerCase() ===
-          anchor.parentNode.querySelector("input")?.value.toLowerCase(),
-      ),
-    );
-    const swatch = document.createElement("i");
-    swatch.style.background = value;
-    b.append(swatch, name.replaceAll("-", " "));
-    b.onclick = () => apply(name);
-    menu.append(b);
-  }
-  openPopup(anchor, menu);
-  menu.querySelector("button")?.focus();
-}
+const cssColorNames =
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split(
+    " ",
+  );
 function destinationMenu(input, load, select) {
   const list = document.createElement("div");
   input.after(list);
@@ -2919,6 +2960,19 @@ function destinationMenu(input, load, select) {
     });
 }
 
+const editorContext = [
+  "_tab",
+  "_barPage",
+  "_selected",
+  "_button",
+  "_global",
+  "_screen",
+  "_previewScreen",
+  "_theme",
+  "_pinned",
+  "_labPosition",
+];
+
 class FloatingNavSettings extends HTMLElement {
   constructor() {
     super();
@@ -2942,8 +2996,23 @@ class FloatingNavSettings extends HTMLElement {
   }
   set hass(h) {
     const first = !this._hass;
+    const accountChanged =
+      !!this._editorAccount && this._editorAccount !== h.user?.id;
+    this._editorAccount = h.user?.id;
     this._hass = h;
-    if (first && this.config) this.render();
+    if (accountChanged && this.config) {
+      for (const field of editorContext) delete this[field];
+      this._tab = "bars";
+      this._positions = this._restorePositions = null;
+      this._renderedScope = undefined;
+      this._sectionStates = new Map();
+      this._conditionCache?.clear();
+      this._resumed = this._dirty = false;
+      this._status = "";
+      this.baseline = clone(this.config.settings || {});
+      this.draft = migrateSettings(this.baseline);
+    }
+    if ((first || accountChanged) && this.config) this.render();
     else {
       for (const picker of this.shadowRoot.querySelectorAll("ha-selector"))
         picker.hass = h;
@@ -2960,11 +3029,28 @@ class FloatingNavSettings extends HTMLElement {
   }
   connectedCallback() {
     this.fitSection();
-    this._snapshot = () => this.rememberSession();
-    window.addEventListener("pagehide", this._snapshot);
-    document.addEventListener("visibilitychange", this._snapshot);
+    this._suspend = () => {
+      this.rememberSession();
+      this.stopLab();
+      for (const popup of this.shadowRoot.querySelectorAll(
+        ".popup:not([hidden])",
+      ))
+        closePopup(popup);
+      this._suspended = true;
+    };
+    this._foreground = () => {
+      if (document.visibilityState === "hidden") {
+        this._suspend();
+      } else if (this._suspended) {
+        this._suspended = false;
+        this.drawPreview();
+      }
+    };
+    window.addEventListener("pagehide", this._suspend);
+    window.addEventListener("pageshow", this._foreground);
+    document.addEventListener("visibilitychange", this._foreground);
     if (this.config) {
-      if (this._positions) this._resumed = false;
+      if (this._positions) this._restorePositions = this._positions;
       this.render();
     }
     if (!customElements.get("ha-selector") && !this._loadingSelectors) {
@@ -3031,12 +3117,13 @@ class FloatingNavSettings extends HTMLElement {
   }
   disconnectedCallback() {
     this.rememberSession();
-    window.removeEventListener("pagehide", this._snapshot);
-    document.removeEventListener("visibilitychange", this._snapshot);
+    window.removeEventListener("pagehide", this._suspend);
+    window.removeEventListener("pageshow", this._foreground);
+    document.removeEventListener("visibilitychange", this._foreground);
     for (const popup of this.shadowRoot.querySelectorAll(
       ".popup:not([hidden])",
     ))
-      popup.cleanup?.();
+      closePopup(popup);
     this._layoutEpoch = null;
     this._sectionCleanup?.();
     this._sectionCleanup = null;
@@ -3046,8 +3133,7 @@ class FloatingNavSettings extends HTMLElement {
   }
   sessionKey() {
     if (this.editorMode || !this._hass?.user?.id || !this.baseline) return null;
-    return (this._sessionKey ??=
-      "floating-nav:editor:" + this._hass.user.id + ":" + this.path);
+    return "floating-nav:editor:" + this._hass.user.id + ":" + this.path;
   }
   rememberSession() {
     const key = this.sessionKey();
@@ -3066,19 +3152,7 @@ class FloatingNavSettings extends HTMLElement {
       if (n instanceof HTMLElement) positions.push(n.scrollTop);
     if (positions.length) this._positions = positions;
     const ui = {};
-    for (const prop of [
-      "_tab",
-      "_barPage",
-      "_selected",
-      "_button",
-      "_global",
-      "_screen",
-      "_previewScreen",
-      "_theme",
-      "_named",
-      "_pinned",
-    ])
-      ui[prop] = this[prop];
+    for (const prop of editorContext) ui[prop] = this[prop];
     try {
       sessionStorage.setItem(
         key,
@@ -3100,38 +3174,19 @@ class FloatingNavSettings extends HTMLElement {
       const state = JSON.parse(sessionStorage.getItem(key));
       if (!state) return;
       if (state.draft) {
-        this.draft = state.draft;
+        this.draft = migrateSettings(state.draft);
         this._dirty = true;
         this._status = sameConfig(state.baseline, this.baseline)
           ? "Recovered unsaved draft"
           : "Saved settings changed. Export the recovered draft before reloading.";
         this.baseline = state.baseline;
       }
-      for (const prop of [
-        "_tab",
-        "_barPage",
-        "_selected",
-        "_button",
-        "_global",
-        "_screen",
-        "_previewScreen",
-        "_theme",
-        "_named",
-        "_pinned",
-      ])
-        this[prop] = state.ui[prop];
+      for (const prop of editorContext) this[prop] = state.ui[prop];
       this._sectionStates = new Map(
         state.sections.map(([k, v]) => [k, new Map(v)]),
       );
       this._renderedScope = undefined;
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          let i = 0;
-          for (let n = this.parentNode; n; n = n.parentNode || n.host)
-            if (n instanceof HTMLElement)
-              n.scrollTop = state.positions?.[i++] ?? 0;
-        }),
-      );
+      this._restorePositions = state.positions;
     } catch {}
   }
   get path() {
@@ -3198,10 +3253,20 @@ class FloatingNavSettings extends HTMLElement {
         draft = clone(this.draft);
       const dashboard = await hass.callWS(dashboardRequest(path));
       const next = applySettingsSave(dashboard, this.baseline, draft);
-      await hass.callWS({
-        ...dashboardRequest(path, "lovelace/config/save"),
-        config: next,
-      });
+      const history = await dashboardHistory(hass);
+      const target = history.targets.find((row) => row.url_path === path);
+      if (!target)
+        throw Error("Settings require a supported storage dashboard.");
+      if (!sameConfig(dashboard, next)) {
+        const id = await changeDashboard(
+          hass,
+          target,
+          dashboard,
+          next,
+          "Save application settings",
+        );
+        await acceptDashboard(hass, id);
+      }
       const verified = await hass.callWS(dashboardRequest(path));
       if (
         findSettingsCards(verified).length !== 1 ||
@@ -3323,7 +3388,7 @@ class FloatingNavSettings extends HTMLElement {
       tree,
       `:host{display:block;min-width:0;overflow-anchor:none;--line:var(--divider-color,#8884);--accent:var(--primary-color,#1376a5);--surface:var(--card-background-color,#fff);--quiet:var(--secondary-text-color,#687681);--nested:color-mix(in srgb,var(--surface) 94%,var(--quiet));--nested-deep:color-mix(in srgb,var(--surface) 89%,var(--quiet));--touch:36px}
 *{box-sizing:border-box;min-width:0}
-ha-card{display:block;container-type:inline-size;overflow:visible;padding:clamp(10px,2vw,22px);line-height:1.38;background:var(--surface)}
+ha-card{display:block;container-type:inline-size;overflow:visible;padding:clamp(10px,2vw,22px);line-height:1.38;background:var(--surface);color:var(--primary-text-color,#202428)}
 h2,h3,p{margin:0}h2{font-size:21px}h3{font-size:17px}
 p,.muted,.status{color:var(--quiet);overflow-wrap:anywhere;font-size:13px}
 p:not(:empty){margin:7px 0}.status{white-space:pre-wrap}
@@ -3344,7 +3409,7 @@ button:hover{border-color:var(--accent)}button:disabled,input:disabled,select:di
 .block{margin:6px 0;border:1px solid var(--line);border-radius:12px;padding:0 12px}
 .block[open]{padding-bottom:9px}
 .block .block{margin-inline-start:clamp(6px,1.4vw,14px);padding-inline-start:8px;border-inline-start:1px solid var(--line)}
-.pattern-demo{padding:8px}.pattern-track{position:relative;height:14px;border-bottom:1px solid var(--line);margin:2px 0 8px}.pattern-track i{position:absolute;width:10px;height:10px;border-radius:100%;background:var(--accent)}
+.pattern-demo{padding:8px}.pattern-track{position:relative;height:14px;border-bottom:1px solid var(--line);margin:2px 0 8px}.pattern-track i{position:absolute;inset-inline-start:0;width:10px;height:10px;border-radius:100%;background:var(--accent)}
 .block .block{border-radius:0;margin-block:4px 0;border-top:1px solid var(--line)}
 summary{min-height:calc(var(--touch) + 4px);font-weight:600;list-style:none;line-height:1.3;padding:2px 0;overflow-wrap:anywhere;gap:5px}
 summary::-webkit-details-marker{display:none}
@@ -3370,37 +3435,34 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 .scope{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:4px}
 .scope button{color:var(--accent);border:0;background:transparent;padding:2px 4px;min-height:30px}
 .scope:empty{display:none}
-.colors{display:grid;grid-template-columns:minmax(80px,1fr) auto auto;gap:6px}
-.colors input[type=color]{width:50px;padding:2px}
-.colors ha-selector{width:76px}.colors:has(input[type=color]) ha-selector[aria-label]:not([aria-label$="named colors"]){display:none}.colors.named .fallback{grid-column:1/3;grid-row:1}.colors.named:has(.fallback) ha-selector{display:none}.colors.named ha-selector{width:auto;grid-column:1/3}
-.palette-row{width:100%;text-align:left;border:0;background:transparent}
+.color-choice,.color-preview{display:inline-flex;align-items:center;gap:8px}
+.color-choice::after,.color-preview::before{content:"";width:16px;height:16px;border-radius:50%;border:1px solid var(--line);background:var(--swatch,transparent);flex:none}
+.color-dialog label>input[type=color]{display:block;width:100%;cursor:pointer}
+.color-dialog .named-colors{grid-template-columns:repeat(auto-fit,minmax(138px,1fr))}
+@media(max-width:420px){.color-dialog .named-colors{grid-template-columns:1fr}}
+.color-dialog .named-colors [aria-pressed=true]{border-color:var(--accent)}
+.palette-row{width:100%;text-align:left;background:transparent}
+
 .palette-row i{display:block;width:19px;height:19px;border-radius:50%;border:1px solid var(--line)}
 .popup{margin:0;padding:6px;position:fixed;max-height:min(320px,45dvh);overflow-y:auto;overscroll-behavior:contain;background:var(--surface);color:var(--primary-text-color);border:1px solid var(--line);box-shadow:0 8px 24px #0002;border-radius:12px;z-index:40}
 .popup button{display:flex;gap:8px;align-items:center;width:100%;border:0;text-align:left;background:none;overflow-wrap:anywhere}
 .popup button:is(:hover,[aria-selected=true],:focus){background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .popup small{display:block;color:var(--quiet)}
 .popup ha-icon{flex:none;--mdc-icon-size:20px}
-.preview-dock{position:sticky;top:calc(var(--header-height,0px) + var(--panel-nav-height,0px));z-index:5;background:var(--surface);padding:5px 0;max-height:43dvh;overflow:auto;border-bottom:1px solid var(--line)}
+.preview-dock{background:var(--surface);padding:4px 0;border-bottom:1px solid var(--line)}
 .preview-dock:empty{display:none}
-.preview-dock.pinned{position:fixed;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(94vw,860px);padding:8px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 20px #0004;z-index:20}
+.preview-dock.pinned{position:fixed;bottom:calc(8px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(94vw,860px);max-height:min(40dvh,calc(100dvh - var(--header-height,56px) - 20px - env(safe-area-inset-bottom,0px)));overflow:auto;overscroll-behavior:contain;padding:4px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 20px #0004;z-index:20}
 .preview{display:flex;align-items:center;overflow:visible}
 .preview-item{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;overflow:hidden;font-size:11px}
 .sample{display:flex;justify-content:space-evenly;gap:6px;padding:4px 2px}.sample>div{display:grid;justify-items:center;gap:5px;font-size:12px}
-.bar-tools{gap:8px;flex-wrap:wrap}.bar-tools .field{flex:1 1 130px;margin:0}.bar-tools .field:first-child{flex-grow:2}
-.preview-dock>.bar-tools{flex-wrap:nowrap;margin-bottom:5px}
-.preview-dock .field{max-width:none}
-.preview-dock .field{display:flex;align-items:center;gap:2px}
-.preview-dock .heading{order:1}.preview-dock .heading label{position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden}
-.preview-dock .heading .info{flex-shrink:0}
-.preview-dock>.bar-tools{justify-content:center}
-.preview-dock .field:first-child{max-width:480px}
-.preview-dock .field:nth-child(2),.preview-dock .field:only-of-type{max-width:285px}
-.preview-dock>div:not(.bar-tools)>div:first-of-type:not(.sample){font-size:13px;padding:0 10px 5px}
+.bar-tools{gap:8px;flex-wrap:wrap;margin-bottom:5px}.bar-tools .field{flex:1 1 110px;margin:0}.bar-tools .field:first-child{flex-grow:2}
 .quick{display:flex;align-items:end;flex-wrap:wrap;gap:5px 14px;margin:5px 0 12px}.quick>.field{flex:1 1 200px}.quick .row{align-items:end}.quick .row .field{margin:0}
 .scope:has(button[hidden]):has(.muted:empty){display:none}
 .row>select{flex:1}
 @container(min-width:650px){.field input[type=range]+input[type=number]{width:100%}.quick>.field{max-width:360px}.quick .row:last-child{margin-left:auto}}
-@container(max-width:530px){.preview-dock .field:first-child:only-of-type{flex-basis:120px}.preview-dock .field:first-child:not(:only-of-type){flex:1.4 1 115px}.preview-dock .field:nth-child(2){flex:1 1 95px}.preview-dock select{padding-inline:3px}.quick{gap:2px 8px}.quick>.field{flex-basis:120px}.quick .row:last-child{width:100%;justify-content:space-between}}
+@container(max-width:530px){.quick{gap:2px 8px}.quick>.field{flex-basis:120px}}
+@container(max-width:550px){.related-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}.related-actions button{padding-inline:6px}.related-actions button:last-child:nth-child(odd){grid-column:1/-1}}
+
 
 .transport{gap:4px;justify-content:flex-start;flex-wrap:wrap;margin:8px 0}
 .transport button{padding:5px;min-width:36px;--mdc-icon-size:21px}
@@ -3409,21 +3471,47 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 @container(min-width:650px){.paired{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}.gestures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));column-gap:16px;align-items:start}.gestures>.block{border-top:0}.backup h3{flex:1}.field:has(input[type=range]){display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px 8px}.field:has(input[type=range])>:is(.heading,.scope,.muted){grid-column:1/-1}}
 @container(max-width:530px){.block{padding-inline:9px}.segments{gap:2px}.segments button{padding-inline:7px}.segments.main button,.segments.sub button{flex:1;white-space:normal;align-self:stretch}.transport{display:grid;grid-template-columns:repeat(4,1fr)}.transport button:nth-child(4){margin:0}.row{gap:6px}.bar-tools{gap:5px}.preview-dock>.bar-tools{flex-wrap:wrap}.colors{gap:4px}}
 @media(pointer:coarse){:host{--touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
-button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
-.panel-navigation{position:sticky;top:var(--header-height,0px);z-index:30;background:var(--surface);padding-block:2px}
+
+button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding:4px 15px;white-space:normal;overflow-wrap:anywhere}
+.row:has(>button),.preset-actions{column-gap:8px;row-gap:6px;text-wrap:balance}
+.button-picker,.color-dialog{width:min(85vw,480px);max-height:78dvh;padding:14px}
+.button-picker .picker-results,.color-dialog .picker-results{display:grid;gap:4px;max-height:min(35dvh,250px);overflow:auto;overscroll-behavior:contain;margin-block:6px}
+.button-picker .picker-results button{display:flex;justify-content:flex-start;align-items:center;gap:8px;text-align:left}
+.button-picker [aria-selected=true]{border-color:var(--accent)}
+
+@media(pointer:coarse){
+  button:not(.icon-action){position:relative;isolation:isolate;min-height:44px;padding-block:11px;border-color:transparent;background:transparent}
+  button:not(.icon-action)::before{content:"";z-index:-1;position:absolute;inset:7px 0;border:1px solid var(--line);border-radius:inherit;background:var(--secondary-background-color,#8881)}
+  button.primary:not(.icon-action)::before{background:var(--accent);border-color:transparent}
+  button:not(.icon-action):hover::before, button:not(.icon-action):focus-visible::before{border-color:var(--accent)}
+  .segments button:not(.icon-action)::before,.palette-row::before{border-color:transparent;background:transparent}
+  .segments button.active:not(.icon-action){background:transparent}
+  .segments .active:not(.icon-action)::before{background:color-mix(in srgb,var(--accent) 11%,transparent)}
+}
+
+
+.panel-navigation{padding-block:2px}
 .preset-bar,.quick{align-items:end}
 .preset-bar>.field,.quick>.field{margin-block-end:0}
 .preset-bar button,.quick>button{margin-block-end:3px}
 .field>input:not([type=checkbox]):not([type=range]),select,textarea{background:var(--secondary-background-color,var(--surface));border-radius:9px}
 .block .block{border-radius:9px;padding-block:3px}
 .related-actions{align-items:center}
-@media(pointer:coarse){button:not(.icon-action){min-height:36px}}
+
 .icon-action{width:var(--touch);height:var(--touch);min-width:var(--touch);max-width:none;min-height:var(--touch);padding:0;flex:0 0 var(--touch);display:inline-grid;place-items:center;border-radius:50%}.info.icon-action{width:28px;height:28px;min-width:28px;min-height:28px;flex:0 0 28px}@media(pointer:coarse){.info.icon-action{width:36px;height:36px;min-width:36px;min-height:36px;flex-basis:36px}}
 .transport .icon-action{flex:0 0 var(--touch)}
+@media(pointer:coarse){
+  .icon-action:not(.info):not(.restore){position:relative;isolation:isolate;background:transparent;border:0}
+  .icon-action:not(.info):not(.restore)::before{content:"";position:absolute;inset:6px;z-index:-1;background:var(--secondary-background-color,#8881);border:1px solid var(--line);border-radius:50%}
+  .icon-action.primary:not(.info):not(.restore)::before{background:var(--accent);border-color:transparent}
+}
+
 .block .block{background:color-mix(in srgb,var(--surface) calc(100% - var(--nest-depth,1) * 6%),var(--quiet));border-inline-start:1px solid var(--line);padding-inline:8px}
 .manual-positions .block{margin-block:4px}
 .preset-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.preset-bar>.field{flex:1 0 min(100%,220px);width:min(100%,220px)}
+.preset-bar>.field{flex:1 1 220px;min-width:min(100%,180px)}
+.preset-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));flex:1 1 250px;align-items:stretch}
+.preset-actions button{padding-inline:6px;margin:0}
 .library-picker{margin-block:6px;min-width:0}
 .library-picker>button{display:block;width:min(100%,440px);min-width:min(100%,180px);text-align:left;word-break:normal;overflow-wrap:anywhere}
 .fields:has([aria-label="Hide speed pattern"]){grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
@@ -3433,12 +3521,12 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
 .restore{margin-left:auto;flex:none;border:none;background:none;color:var(--accent);padding:4px;min-width:34px;--mdc-icon-size:20px}
 .restore:disabled{color:var(--quiet);opacity:.37}
 .heading:has(.restore){flex:1}
-.colors{grid-template-columns:minmax(0,1fr) auto}.colors .segments{grid-column:1/-1;grid-row:2;gap:0}.colors .segments button{flex:1;white-space:normal;padding-inline:3px}
-.colors.named ha-selector{grid-row:1}
 :is(ha-dialog,dialog) p{white-space:pre-line}:is(ha-dialog,dialog) input{width:100%}:is(ha-dialog,dialog) .row{justify-content:flex-end}
-.preview-dock:has(.transport){max-height:42dvh}.preview-dock .transport{justify-content:center;margin:0 auto}
-@media(max-height:490px){.preview-dock:has(.transport){display:grid;grid-template-columns:1fr 1fr;align-items:center}.preview-dock .bar-tools{grid-column:1/-1}.preview-dock .transport{display:grid;grid-template-columns:repeat(4,1fr);gap:2px}}
-@container(max-width:530px){.preview-dock .transport{display:flex;flex-wrap:wrap;gap:2px}.segments.main button{padding-inline:3px}}
+.preview-dock .transport{display:grid;grid-template-columns:repeat(8,var(--touch));justify-content:center;margin:0 auto;gap:2px}
+.preview-dock .transport button:nth-child(4){margin:0}
+@media(max-width:410px){.preview-dock .transport{grid-template-columns:repeat(4,var(--touch))}}
+@media(max-height:490px) and (min-width:410px){.preview-dock:has(.transport){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px}.preview-dock .transport{grid-template-columns:repeat(4,var(--touch))}}
+@container(max-width:530px){.segments.main button{padding-inline:3px}}
 `,
     );
     const card = el("ha-card", tree),
@@ -3486,9 +3574,10 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
       ])
         nav(sub, key, label, this._tab === key);
     }
+    const dockTools = !["advanced", "settings"].includes(this._tab)
+      ? el("div", card, undefined, "bar-tools")
+      : null;
     const dock = el("div", card, undefined, "preview-dock");
-    const dockTools =
-      this._tab === "advanced" ? null : el("div", dock, undefined, "bar-tools");
     if (dockTools) {
       const pin = el(
         "button",
@@ -3507,6 +3596,19 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
     const footer = el("div", null, undefined, "row related-actions");
     const row = (p) => el("div", p, undefined, "row");
 
+    const dismissOnBackdrop = (dialog) => {
+      dialog.addEventListener("click", (event) => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        if (
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom
+        )
+          dialog.close();
+      });
+    };
     const ask = (
       title,
       message,
@@ -3640,17 +3742,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             el("p", dialog, typeof extra === "function" ? extra() : extra);
           button(dialog, "Close", () => dialog.close(), "primary");
           dialog.onclose = () => dialog.remove();
-          dialog.addEventListener("click", (event) => {
-            const rect = dialog.getBoundingClientRect();
-            if (
-              event.target === dialog &&
-              (event.clientX < rect.left ||
-                event.clientX > rect.right ||
-                event.clientY < rect.top ||
-                event.clientY > rect.bottom)
-            )
-              dialog.close();
-          });
+          dismissOnBackdrop(dialog);
           dialog.showModal();
         },
         "info icon-action",
@@ -3706,22 +3798,147 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
           this.restoreScroll(position);
         }
       };
-      const color = /color|^(light|dark) background$/i.test(title),
-        type = color
-          ? "color_rgb"
-          : /^icon( |$)/i.test(title) && !/size/i.test(title)
-            ? "icon"
-            : /^(condition entity|entity ID)$/i.test(title)
-              ? "entity"
-              : null;
-      const convert = (v) =>
-        color
-          ? normalizeColor(v, "#607d8b")
-              .slice(1)
-              .match(/../g)
-              .map((x) => parseInt(x, 16))
-          : v;
-      let picker, precise, swatch, palette, fallbackButton;
+      const color =
+        title !== "Hex color value" &&
+        /color|^(light|dark) background$/i.test(title);
+      let picker, precise;
+      if (color) {
+        i.type = "hidden";
+        const choose = button(
+          wrap,
+          "Choose color",
+          () => {
+            const dialog = el("dialog", root, undefined, "color-dialog");
+            dialog.setAttribute("aria-label", "Choose color · " + title);
+            dialog.onclose = () => dialog.remove();
+            el("h3", dialog, "Choose color");
+            el("p", dialog, title);
+            const controls = el("div", dialog, undefined, "fields");
+            const hex = field(
+              controls,
+              "Hex color value",
+              "",
+              () => {},
+              null,
+              null,
+              true,
+            );
+            hex.spellcheck = false;
+            hex.maxLength = 7;
+            const spectrumLabel = el("label", controls, "Color spectrum");
+            const spectrum = el("input", spectrumLabel);
+            spectrum.type = "color";
+            const preview = el("p", dialog, undefined, "color-preview");
+            preview.setAttribute("role", "status");
+            const search = el("input", dialog);
+            search.type = "search";
+            search.placeholder = "Search named colors";
+            search.setAttribute("aria-label", "Search named colors");
+            const results = el(
+              "div",
+              dialog,
+              undefined,
+              "picker-results named-colors",
+            );
+            const actions = row(dialog);
+            let candidate;
+            const apply = button(
+              actions,
+              "Use color",
+              () => {
+                if (!candidate) return;
+                i.sync(candidate);
+                change(candidate);
+                dialog.close();
+              },
+              "primary",
+            );
+            button(actions, "Cancel", () => dialog.close());
+            const update = (value, copy = true) => {
+              candidate = normalizeColor(value, null);
+              if (candidate) candidate = candidate.toLowerCase();
+              if (copy) hex.value = candidate || value || "";
+              apply.disabled = !candidate;
+              hex.setAttribute(
+                "aria-invalid",
+                String(!candidate && !!hex.value),
+              );
+              if (candidate) spectrum.value = candidate;
+              preview.style.setProperty("--swatch", candidate || "");
+              preview.textContent =
+                candidate ||
+                (hex.value
+                  ? "Enter a hex color such as #336699."
+                  : i.value || "Inherited color");
+              for (const option of results.children)
+                option.setAttribute(
+                  "aria-pressed",
+                  String(option.dataset.color === candidate),
+                );
+            };
+            const named = new Set(cssColorNames);
+            for (const key of getComputedStyle(choose))
+              if (/^--[a-z-]+-color$/.test(key)) named.add(key.slice(2, -6));
+            const refresh = () => {
+              results.replaceChildren();
+              const query = search.value.toLowerCase().replace(/[^a-z]/g, "");
+              for (const name of [...named].sort()) {
+                if (!name.replaceAll("-", "").includes(query)) continue;
+                const value = themeHex(choose, name);
+                if (!value) continue;
+                const option = button(
+                  results,
+                  name.replaceAll("-", " "),
+                  () => update(value),
+                  "palette-row",
+                );
+                option.dataset.color = value.toLowerCase();
+                option.setAttribute(
+                  "aria-pressed",
+                  String(value.toLowerCase() === candidate),
+                );
+                el("i", option).style.background = value;
+              }
+            };
+            hex.oninput = () => update(hex.value, false);
+            spectrum.oninput = () => update(spectrum.value);
+            search.oninput = refresh;
+            update(normalizeColor(i.value, ""));
+            if (!candidate) {
+              spectrum.value = themeHex(choose, i.value) || "#607d8b";
+              preview.style.setProperty("--swatch", i.value || "transparent");
+            }
+            refresh();
+            dismissOnBackdrop(dialog);
+            dialog.showModal();
+          },
+          "color-choice",
+        );
+        choose.setAttribute("aria-haspopup", "dialog");
+        label.htmlFor = choose.id = newId();
+        i.sync = (value, disabled = false) => {
+          i.value = value ?? "";
+          choose.disabled = disabled;
+          const preview = normalizeColor(value, value || "transparent");
+          choose.style.setProperty("--swatch", preview);
+          choose.title = i.value || "Inherited color";
+        };
+        i.sync(val);
+        i.onchange = () => {
+          const color = normalizeColor(i.value, null);
+          if (color) {
+            i.sync(color);
+            change(color);
+          }
+        };
+        return i;
+      }
+      const type =
+        /^icon( |$)/i.test(title) && !/size/i.test(title)
+          ? "icon"
+          : /^(condition entity|entity ID)$/i.test(title)
+            ? "entity"
+            : null;
       if (choices) {
         for (const [v, t] of choices.map((x) =>
           Array.isArray(x) ? x : [x, x],
@@ -3729,7 +3946,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
           const o = el("option", i, t);
           o.value = v;
         }
-      } else
+      } else {
         i.type =
           typeof val === "boolean"
             ? "checkbox"
@@ -3738,119 +3955,28 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               : typeof val === "number"
                 ? "number"
                 : "text";
+      }
       if (type) {
         picker = native(
           wrap,
           type,
-          convert(val),
+          val,
           (value) => {
-            const next = color ? normalizeColor(value, "") : value || "";
+            const next = value || "";
             if (next !== i.value) {
               i.value = next;
-              if (swatch) swatch.value = next;
+              picker.value = next;
               change(next);
             }
           },
           title,
         );
-        if (picker && color && !customElements.get("ha-selector-color_rgb")) {
-          const pending = picker;
-          customElements.whenDefined("ha-selector-color_rgb").then(() => {
-            if (pending.isConnected) swatch?.remove();
-          });
-        }
-        if (picker && !color) {
+        if (picker) {
           if (customElements.get("ha-selector-" + type)) i.hidden = true;
           else
             customElements.whenDefined("ha-selector-" + type).then(() => {
               if (i.isConnected) i.hidden = true;
             });
-        }
-        if (
-          color &&
-          (!picker || !customElements.get("ha-selector-color_rgb"))
-        ) {
-          swatch = el("input", wrap);
-          swatch.type = "color";
-          swatch.setAttribute("aria-label", title + " picker");
-          swatch.oninput = () => {
-            i.value = swatch.value;
-            change(i.value);
-          };
-        }
-        if (color) {
-          const colors = el("div", wrap, undefined, "colors");
-          colors.append(i);
-          if (picker) colors.append(picker);
-          if (swatch) colors.append(swatch);
-          const applyNamed = (name) => {
-            const hex = themeHex(colors, name);
-            if (!hex) {
-              this._status =
-                "Unavailable theme color. Choose a swatch or enter a hex value.";
-              this.status();
-              return;
-            }
-            i.value = hex;
-            i.setCustomValidity("");
-            if (picker) picker.value = convert(hex);
-            if (swatch) swatch.value = hex;
-            if (palette) palette.value = name;
-            if (fallbackButton)
-              fallbackButton.style.borderLeft = "18px solid " + hex;
-            change(hex);
-          };
-
-          const toggle = el("div", colors, undefined, "segments");
-          const named = button(toggle, "Named colors", () => mode(true));
-          const spectrum = button(toggle, "Color spectrum", () => mode(false));
-          const mode = (active) => {
-            colors.classList.toggle("named", active);
-            this._named = active;
-            for (const b of [named, spectrum]) {
-              const selected = (b === named) === active;
-              b.classList.toggle("active", selected);
-              b.setAttribute("aria-pressed", String(selected));
-            }
-            if (!active && !palette) return;
-            if (!palette) {
-              palette = native(
-                colors,
-                "ui_color",
-                i.value,
-                applyNamed,
-                title + " named colors",
-              );
-              if (!palette || !customElements.get("ha-selector-ui_color")) {
-                const fallback = (fallbackButton = el(
-                  "button",
-                  colors,
-                  "Choose color",
-                ));
-                fallback.type = "button";
-                fallback.onclick = () => showPalette(fallback, applyNamed);
-                if (palette)
-                  customElements
-                    .whenDefined("ha-selector-ui_color")
-                    .then(() => fallback.remove());
-                else palette = fallback;
-                fallback.className = "fallback";
-              }
-              colors.insertBefore(palette, toggle);
-              if (colors.querySelector(".fallback"))
-                colors.insertBefore(colors.querySelector(".fallback"), toggle);
-            }
-            for (const child of [i, picker, swatch])
-              if (child) child.hidden = active;
-            palette.hidden = !active;
-            palette.value = i.value;
-            const fallback = colors.querySelector(".fallback");
-            if (fallback) {
-              fallback.hidden = !active;
-              fallback.style.borderLeft = "18px solid " + i.value;
-            }
-          };
-          mode(!!this._named);
         }
         if (type === "entity") i.setAttribute("list", "fnb-entities");
       }
@@ -3870,33 +3996,16 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
       }
       if (i.type === "number") i.step = "any";
       i.sync = (value, disabled = false) => {
-        for (const n of [
-          i,
-          picker,
-          precise,
-          swatch,
-          palette,
-          ...wrap.querySelectorAll(".colors button"),
-        ])
-          if (n) n.disabled = disabled;
+        for (const n of [i, picker, precise]) if (n) n.disabled = disabled;
         if (i.type === "checkbox") i.checked = !!value;
         else i.value = value ?? "";
         if (precise) precise.value = i.value;
-        if (picker) picker.value = convert(value);
-        if (palette) palette.value = value;
-        if (swatch) swatch.value = normalizeColor(value, "#607d8b");
+        if (picker) picker.value = value;
       };
       i.sync(val);
       const commit = () => {
         if (precise) precise.value = i.value;
-        if (color && !normalizeColor(i.value, null)) {
-          i.setCustomValidity("Use #RRGGBB");
-          i.reportValidity();
-          return;
-        }
-        i.setCustomValidity("");
-        if (picker) picker.value = convert(i.value);
-        if (swatch) swatch.value = i.value;
+        if (picker) picker.value = i.value;
         change(
           i.type === "checkbox"
             ? i.checked
@@ -4489,178 +4598,306 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
           t.value = JSON.stringify(v, null, 2);
           this.dirty();
         };
+        const isService = (type) =>
+          ["perform-action", "call-service"].includes(type);
+        const actionTypes = [
+          ["none", "None"],
+          ["navigate", "Navigate"],
+          ["url", "Open URL"],
+          ["more-info", "More info"],
+          ["toggle", "Toggle"],
+          ["perform-action", "Perform action"],
+          ["call-service", "Call service"],
+          ["assist", "Assist"],
+        ];
+        const select = field(
+          controls,
+          "Action type",
+          action.action,
+          (type) => {
+            save({ action: type });
+            paint();
+          },
+          actionTypes,
+          null,
+          true,
+        );
         const picker = native(
           controls,
           "ui_action",
           action,
-          (v) => {
-            const next = { ...(v || { action: "none" }) };
+          (value) => {
+            const next = { ...(value || { action: "none" }) };
             if (
               next.navigation_path === action.navigation_path &&
               action.dashboardId
             )
               next.dashboardId = action.dashboardId;
-            else delete next.dashboardId;
-            const changed =
-              next.action !== action.action ||
-              (next.perform_action || next.service) !==
-                (action.perform_action || action.service);
-            if (
-              action.targetSource &&
-              ["perform-action", "call-service"].includes(next.action) &&
-              ["perform-action", "call-service"].includes(action.action)
-            )
-              next.targetSource = action.targetSource;
+            const changed = next.action !== action.action;
             save(next);
             if (changed) paint();
-            else if (next.action === "navigate")
-              extra.querySelector("input").value = next.navigation_path || "";
+            else if (next.action === "navigate") {
+              const path = extra.querySelector(
+                '[aria-label="Custom navigation path"]',
+              );
+              if (path) path.value = next.navigation_path || "";
+            }
           },
           label + " action",
         );
-
         if (picker && cur.entity) picker.context = { entity_id: cur.entity };
-        let select;
-        if (!picker || !customElements.get("ha-selector-ui_action")) {
-          const fallback = el("div", controls);
-          if (picker)
-            customElements
-              .whenDefined("ha-selector-ui_action")
-              .then(() => fallback.remove());
-          select = field(
-            fallback,
-            "Action",
-            action.action,
-            (v) => {
-              save({ action: v });
-              paint();
-            },
-            [
-              "none",
-              "navigate",
-              "url",
-              "more-info",
-              "toggle",
-              "perform-action",
-              "call-service",
-              "assist",
-            ],
-          );
-        }
         const extra = el("div", controls);
         const paint = () => {
           const controls = extra;
           controls.replaceChildren();
           const type = action.action;
-          if (picker) picker.value = action;
-          if (select) select.value = type;
-          if (!picker || !customElements.get("ha-selector-ui_action")) {
-            const fallback = el("div", controls);
-            if (picker)
-              customElements
-                .whenDefined("ha-selector-ui_action")
-                .then(() => fallback.remove());
-            if (type === "url")
-              field(fallback, "URL", action.url_path || "", (v) =>
-                save({ ...action, url_path: v }),
-              );
-            if (["perform-action", "call-service"].includes(type)) {
-              const key =
-                type === "call-service" ? "service" : "perform_action";
+          const serviceAction = isService(type);
+          const nativeUI =
+            picker && customElements.get("ha-selector-ui_action");
+          if (picker) {
+            picker.value = action;
+            picker.hidden = serviceAction;
+          }
+          select.value = type;
+          select.closest(".field").hidden = !!nativeUI && !serviceAction;
+          if (!nativeUI && type === "url")
+            field(controls, "URL", action.url_path || "", (v) =>
+              save({ ...action, url_path: v }),
+            );
+          if (serviceAction) {
+            const key = type === "call-service" ? "service" : "perform_action";
+            const value = action[key] || "";
+            const services = this._hass?.services || {};
+            const [domain, name] = value.split(".");
+            const service = services[domain]?.[name];
+            const targetKeys = [
+              "entity_id",
+              "device_id",
+              "area_id",
+              "floor_id",
+              "label_id",
+            ];
+            const existingTarget = clone(action.target || {});
+            for (const field of targetKeys) {
+              const value =
+                action.target?.[field] ??
+                action.data?.[field] ??
+                action.service_data?.[field];
+              if (Array.isArray(value) ? value.length : !!value)
+                existingTarget[field] = value;
+            }
+            const requiresTarget = !!(
+              service?.target ||
+              action.targetSource ||
+              hasActionTarget(existingTarget) ||
+              value === "homeassistant.toggle"
+            );
+            const changeService = (name) => {
+              if (name === value) return;
+              const [nextDomain, nextName] = name.split(".");
+              const next = { ...action, [key]: name };
+              if (
+                !next.targetSource &&
+                (services[nextDomain]?.[nextName]?.target ||
+                  name === "homeassistant.toggle")
+              )
+                next.targetSource = hasActionTarget(existingTarget)
+                  ? "independent"
+                  : "associated";
+              save(next);
+              paint();
+            };
+            const entries = Object.entries(services).flatMap(
+              ([domain, values]) =>
+                Object.entries(values).map(([name, metadata]) => ({
+                  value: domain + "." + name,
+                  label: metadata.name
+                    ? metadata.name + " · " + domain + "." + name
+                    : domain + "." + name,
+                })),
+            );
+            const servicePicker = native(
+              controls,
+              "select",
+              value,
+              changeService,
+              "Action",
+              {
+                options: entries,
+                custom_value: true,
+                mode: "dropdown",
+              },
+            );
+            if (!servicePicker || !customElements.get("ha-selector-select")) {
               const input = field(
-                fallback,
-                "Action name",
-                action[key] || "",
-                (v) => {
-                  save({ ...action, [key]: v });
-                  paint();
-                },
+                controls,
+                "Action",
+                value,
+                changeService,
+                null,
+                null,
+                true,
               );
               const list = el("datalist", controls);
               input.setAttribute("list", (list.id = newId()));
-              for (const [domain, services] of Object.entries(
-                this._hass?.services || {},
-              ))
-                for (const name of Object.keys(services))
-                  el("option", list).value = domain + "." + name;
+              for (const entry of entries)
+                el("option", list, entry.label).value = entry.value;
+              if (servicePicker)
+                customElements
+                  .whenDefined("ha-selector-select")
+                  .then(() => input.closest(".field")?.remove());
             }
-          }
-          if (["perform-action", "call-service"].includes(type)) {
-            const [domain, name] = (
-              action.perform_action ||
-              action.service ||
-              ""
-            ).split(".");
-            const service = this._hass?.services?.[domain]?.[name];
-            if (
-              service?.target ||
-              action.target ||
+            if (service?.description) el("p", controls, service.description);
+            const targetSource =
               action.targetSource ||
-              action.perform_action === "homeassistant.toggle"
-            )
+              (hasActionTarget(existingTarget) ? "independent" : "associated");
+            if (requiresTarget) {
               field(
                 controls,
                 "Action target",
-                action.targetSource || "independent",
-                (value) => {
-                  save({ ...action, targetSource: value });
+                targetSource,
+                (targetSource) => {
+                  save({ ...action, targetSource });
                   paint();
                 },
                 [
-                  ["independent", "Choose an independent target"],
-                  ["associated", "Use the button’s associated entity"],
+                  ["associated", "Button’s default entity"],
+                  ["independent", "Independent entity"],
                 ],
                 null,
                 true,
               );
-            if (action.targetSource === "associated")
-              el(
-                "p",
-                controls,
-                cur.entity
-                  ? "Uses the associated entity when pressed. Ignore the target in the action editor above."
-                  : "Choose an associated entity in the Button Library to enable this action.",
-                "muted",
-              );
-            if (!picker || !customElements.get("ha-selector-ui_action")) {
-              if (service?.target && action.targetSource !== "associated")
-                native(
+              if (targetSource === "associated") {
+                const compatible = compatibleActionEntity(cur.entity, service);
+                if (!compatible)
+                  el(
+                    "p",
+                    controls,
+                    "Choose a compatible entity for this button, or set an independent target.",
+                    "muted",
+                  );
+              } else {
+                const saveTarget = (target) => {
+                  const next = {
+                    ...action,
+                    target: clone(target || {}),
+                    targetSource: "independent",
+                  };
+                  for (const dataKey of ["data", "service_data"])
+                    if (next[dataKey]) {
+                      next[dataKey] = { ...next[dataKey] };
+                      for (const key of targetKeys) delete next[dataKey][key];
+                    }
+                  save(next);
+                  if (targetPicker) targetPicker.value = clone(next.target);
+                };
+                const targetPicker = native(
                   controls,
                   "target",
-                  action.target || {},
-                  (target) =>
-                    save({ ...action, target, targetSource: "independent" }),
+                  existingTarget,
+                  saveTarget,
                   "Independent action target",
-                  service.target,
+                  service?.target || {},
                 );
-              for (const [key, metadata] of Object.entries(
-                service?.fields || {},
-              )) {
-                const selector = Object.entries(metadata.selector || {})[0];
-                if (!selector) continue;
-                const dataKey =
-                  type === "call-service" ? "service_data" : "data";
-                native(
-                  controls,
-                  selector[0],
-                  (action.data || action.service_data || {})[key],
-                  (value) => {
-                    const data = {
-                      ...(action.data || action.service_data || {}),
-                    };
-                    if (value == null) delete data[key];
-                    else
-                      Object.defineProperty(data, key, {
-                        value,
-                        enumerable: true,
-                        configurable: true,
-                      });
-                    save({ ...action, [dataKey]: data });
-                  },
-                  metadata.name || key,
-                  selector[1],
-                );
+                if (
+                  !targetPicker ||
+                  !customElements.get("ha-selector-target")
+                ) {
+                  const fallback = el("div", controls);
+                  const show = () => {
+                    fallback.replaceChildren();
+                    const current = action.target ?? existingTarget;
+                    for (const targetKey of targetKeys) {
+                      const values = [current[targetKey]]
+                        .flat()
+                        .filter(Boolean);
+                      for (const [index, value] of values.entries()) {
+                        const line = row(fallback);
+                        el("span", line, value);
+                        const remove = button(line, "Remove " + value, () => {
+                          const after = {
+                            ...current,
+                            [targetKey]: values.filter((_, i) => i !== index),
+                          };
+                          saveTarget(after);
+                          show();
+                        });
+                        iconButton(remove, "mdi:close");
+                      }
+                    }
+                    button(fallback, "Add target", () => {
+                      const input = field(
+                        fallback,
+                        "Target entity ID",
+                        "",
+                        (entity) => {
+                          const id = entity.trim();
+                          if (!id) return;
+                          saveTarget({
+                            ...current,
+                            entity_id: [
+                              ...new Set(
+                                [current.entity_id, id].flat().filter(Boolean),
+                              ),
+                            ],
+                          });
+                          show();
+                        },
+                        null,
+                        null,
+                        true,
+                      );
+                      input.setAttribute("list", "fnb-entities");
+                      input.focus({ preventScroll: true });
+                    });
+                  };
+                  show();
+                  if (targetPicker)
+                    customElements
+                      .whenDefined("ha-selector-target")
+                      .then(() => fallback.remove());
+                }
+                if (!hasActionTarget(existingTarget))
+                  el(
+                    "p",
+                    controls,
+                    "Add a target to enable this action.",
+                    "muted",
+                  );
               }
+            }
+            for (const [key, metadata] of Object.entries(
+              service?.fields || {},
+            )) {
+              if (requiresTarget && targetKeys.includes(key)) continue;
+              const selector = Object.entries(metadata.selector || {})[0];
+              if (!selector) continue;
+              const dataKey = type === "call-service" ? "service_data" : "data";
+              native(
+                controls,
+                selector[0],
+                (action[dataKey] || action.data || action.service_data || {})[
+                  key
+                ],
+                (value) => {
+                  const data = {
+                    ...(action[dataKey] ||
+                      action.data ||
+                      action.service_data ||
+                      {}),
+                  };
+                  if (value == null) delete data[key];
+                  else
+                    Object.defineProperty(data, key, {
+                      value,
+                      enumerable: true,
+                      configurable: true,
+                    });
+                  save({ ...action, [dataKey]: data });
+                },
+                metadata.name || key,
+                selector[1],
+              );
             }
           }
           if (type === "toggle")
@@ -4807,7 +5044,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
       const message = el(
         "p",
         section,
-        "Only saved bars and editable storage dashboards are eligible. Every change first saves a complete copy in a separate administrator-only recovery dashboard.",
+        "Every dashboard change starts with a verified backup saved to your Home Assistant account.",
       );
       const area = el("div", section);
       const hass = this._hass;
@@ -4822,45 +5059,6 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
         } finally {
           this._working = false;
         }
-      };
-      const unlock = el("form", section);
-      const label = el("label", unlock, "Dashboard recovery passphrase");
-      const secret = el("input", label);
-      secret.type = "password";
-      secret.autocomplete = "off";
-      secret.minLength = 16;
-      secret.required = true;
-      const unlockButton = el("button", unlock, "Unlock dashboard backups");
-      unlockButton.type = "submit";
-      unlock.hidden = vaultKeys.has(hass.connection || hass);
-      el(
-        "p",
-        unlock,
-        "Choose a passphrase on first use and keep it somewhere safe. Use the same passphrase on every device. Dashboard backups cannot be recovered without it.",
-      );
-      unlock.onsubmit = (event) => {
-        event.preventDefault();
-        const phrase = secret.value;
-        secret.value = "";
-        run(async () => {
-          await unlockVault(hass, phrase);
-          const history = await dashboardHistory(hass);
-          if (history.needsSealing) {
-            ask(
-              "Encrypt existing dashboard backups",
-              "Save the complete recovery history using your passphrase.",
-              () =>
-                run(async () => {
-                  await history.commit();
-                  unlock.hidden = true;
-                  await load();
-                }),
-            );
-          } else {
-            unlock.hidden = true;
-            await load();
-          }
-        });
       };
       const ready = () => {
         if (!this.isConnected || this._hass?.user?.id !== hass.user.id)
@@ -4889,7 +5087,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             throw Error("Reload saved bars before installing.");
         }
         message.textContent = "Backing up and verifying…";
-        await changeDashboard(
+        const backupId = await changeDashboard(
           hass,
           target,
           before,
@@ -4898,24 +5096,187 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
           undoId,
           details,
         );
-        area.replaceChildren();
+        if (!area.isConnected) return;
+        results.hidden = false;
+        const result = row(results);
+        el("span", result, target.title + " · Awaiting your verification");
+        openDashboard(result, target);
+        button(result, "Restore previous dashboard", () =>
+          ask(
+            "Restore previous dashboard",
+            target.title +
+              ". This restores the full pre-change dashboard after saving a new verified backup. If the dashboard has since changed, review a full restore in the backup library.",
+            () =>
+              run(async () => {
+                await execute(
+                  target,
+                  after,
+                  before,
+                  "Restore previous dashboard",
+                  backupId,
+                );
+                result.remove();
+              }),
+            { danger: true },
+          ),
+        );
         message.textContent =
-          "Awaiting your verification. Inspect the dashboard, then accept or recover it under Backup & Restore.";
-        el("a", area, "Open dashboard").href =
-          "/" + encodeURIComponent(target.url_path);
+          "Dashboard saved and verified. Open it to review and accept the result in Backup & Restore.";
+      };
+      const results = el("div", section);
+      results.hidden = true;
+      const openDashboard = (parent, target) => {
+        const link = el("a", parent, "Open dashboard");
+        link.href = "/" + encodeURIComponent(target.url_path);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      };
+      const purge = async (ids, description) => {
+        if (!ids.length) return;
+        ask(
+          "Purge dashboard backups",
+          description +
+            ". Deleted backups and their recovery options cannot be recovered.",
+          () =>
+            run(async () => {
+              ready();
+              await deleteRecovery(hass, ids);
+              await load();
+            }),
+          {
+            danger: true,
+            confirm: ids.length === 1 ? "Delete backup" : "Delete backups",
+          },
+        );
       };
       const load = async () => {
-        ready();
+        if (barId) ready();
         area.replaceChildren();
         const history = await dashboardHistory(hass);
-        if (history.needsSealing)
-          throw Error("Unlock and encrypt existing backups before continuing.");
         message.textContent =
           "A complete backup is verified before each write. Changes remain pending until you review them.";
-        const targets = history.targets.filter((t) => t.url_path !== this.path);
+        const targets = history.targets.filter(
+          (t) => !barId || t.url_path !== this.path,
+        );
         if (!barId) {
-          if (!history.records.length)
+          if (history.legacy) {
+            const legacy = block(area, "Import earlier dashboard backups");
+            el(
+              "p",
+              legacy,
+              "Backups made before version 0.5.0 still use their original recovery passphrase. Import copies into this Home Assistant account.",
+            );
+            const phrase = field(
+              legacy,
+              "Previous recovery passphrase",
+              "",
+              () => {},
+              null,
+              null,
+              true,
+            );
+            phrase.type = "password";
+            phrase.autocomplete = "off";
+            button(legacy, "Import backups", () => {
+              const secret = phrase.value;
+              phrase.value = "";
+              run(async () => {
+                const earlier = await previousDashboardBackups(hass, secret);
+                const current = await dashboardHistory(hass);
+                const present = new Set(
+                  current.records.map((record) => record.id),
+                );
+                for (const record of earlier) {
+                  if (
+                    !record?.id ||
+                    !record.target?.id ||
+                    !Array.isArray(record.before?.views) ||
+                    !Array.isArray(record.after?.views)
+                  )
+                    throw Error("An earlier dashboard backup is invalid.");
+                  if (!present.has(record.id)) {
+                    current.records.push(record);
+                    present.add(record.id);
+                  }
+                }
+                await current.commit();
+                await load();
+              });
+            });
+          }
+          if (!history.records.length) {
             el("p", area, "No dashboard backups yet.");
+            return;
+          }
+          const choices = new Set();
+          const eligible = history.records.filter((record) =>
+            canDeleteRecovery(record, history.records),
+          );
+          const purgePanel = block(area, "Purge dashboard backups");
+          el(
+            "p",
+            purgePanel,
+            "Backups are kept until you delete them. Pending recovery and protected backups cannot be deleted.",
+          );
+          const purgeActions = row(purgePanel);
+          const deleteSelected = button(
+            purgeActions,
+            "Delete selected",
+            () =>
+              purge(
+                [...choices],
+                history.records
+                  .filter((record) => choices.has(record.id))
+                  .map(
+                    (record) =>
+                      record.target.title +
+                      " · " +
+                      new Date(record.date).toLocaleString(),
+                  )
+                  .join("\n"),
+              ),
+            "danger",
+          );
+          deleteSelected.disabled = true;
+          const deleteAll = button(
+            purgeActions,
+            "Delete all backups",
+            () =>
+              purge(
+                eligible.map((record) => record.id),
+                "Delete all " +
+                  eligible.length +
+                  " backups for " +
+                  [...new Set(eligible.map((r) => r.target.title))].join(", "),
+              ),
+            "danger",
+          );
+          deleteAll.disabled = eligible.length !== history.records.length;
+          if (deleteAll.disabled)
+            el(
+              "p",
+              purgePanel,
+              "Resolve pending recoveries or remove manual protection before deleting all backups.",
+            );
+          const purgeChoices = el("div", purgePanel);
+          for (const record of eligible) {
+            const label = el("label", purgeChoices, undefined, "row");
+            const check = el("input", label);
+            check.type = "checkbox";
+            el(
+              "span",
+              label,
+              record.target.title +
+                " · " +
+                new Date(record.date).toLocaleString(),
+            );
+            check.onchange = () => {
+              if (check.checked) choices.add(record.id);
+              else choices.delete(record.id);
+              deleteSelected.disabled = choices.size === 0;
+            };
+          }
+
           const filter = field(
             area,
             "Filter dashboard backups",
@@ -4973,7 +5334,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               detail,
               record.protected || record.status === "pending"
                 ? "Protected"
-                : "Eligible for retention cleanup",
+                : "Available for manual deletion",
             );
             const original = el("textarea", detail);
             original.readOnly = true;
@@ -5009,7 +5370,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               );
             manage(
               record.protected ? "Remove protection" : "Protect backup",
-              "Change manual retention for this backup. Unresolved transactions remain protected.",
+              "Change manual protection for this backup. Unresolved transactions remain protected.",
               (entry) => {
                 entry.protected = !entry.protected;
               },
@@ -5017,48 +5378,28 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             if (record.status === "pending")
               manage(
                 "Resolve without accepting",
-                "Close this recovery record without accepting an installation. The backup becomes eligible for retention cleanup.",
+                "Close this recovery record without accepting an installation. The backup may then be eligible for manual deletion.",
                 (entry) => {
                   entry.status = "resolved";
                 },
               );
-            if (!record.protected && record.status !== "pending")
-              manage(
-                "Delete backup",
-                "Permanently remove this dashboard recovery copy.",
-                (entry, records, index) => {
-                  if (
-                    entry.protected ||
-                    entry.status === "pending" ||
-                    records.some(
-                      (row) =>
-                        row.status === "pending" && row.undoId === entry.id,
-                    )
-                  )
-                    throw Error("This backup is protected.");
-                  records.splice(index, 1);
-                },
-              );
+            if (canDeleteRecovery(record, history.records))
+              button(menu, "Delete backup", () => purge([record.id], title));
             if (!target) {
               el("p", group, "Original target unavailable.");
               continue;
             }
-            el("a", group, "Open dashboard").href =
-              "/" + encodeURIComponent(target.url_path);
+            openDashboard(group, target);
             if (record.status === "pending")
               button(menu, "Accept result", () =>
                 ask(
                   "Accept dashboard",
                   title +
-                    ". Confirm you reviewed the dashboard. Apply the configured retention policy to reviewed backups. Protected and pending backups are retained.",
+                    ". Confirm you reviewed the dashboard. The backup remains in your library.",
                   () =>
                     run(async () => {
                       ready();
-                      await acceptDashboard(
-                        hass,
-                        record.id,
-                        dft.dashboardRetention ?? 5,
-                      );
+                      await acceptDashboard(hass, record.id);
                       await load();
                     }),
                 ),
@@ -5113,7 +5454,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
           savedPath(existing) === this.path &&
           (existing.bar_id ?? existing.profile ?? "top") === barId;
         const position = barPlacement(dft, barId);
-        const bulk = block(area, "Install on Dashboard");
+        const bulk = el("div", area);
         const groups = el("div", bulk);
         const inventory = block(area, "Existing installations");
         const candidates = [];
@@ -5145,7 +5486,8 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             );
             continue;
           }
-          const panel = block(groups, target.title);
+          const panel = el("div", groups);
+          panel.hidden = true;
           const entries = [];
           before.views.forEach((view, index) => {
             const name = view.title || view.path || "View " + (index + 1);
@@ -5223,21 +5565,43 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               return;
             }
             const layout = block(panel, name + " · " + position);
-            const choice = field(
-              layout,
-              "Operation",
-              "skip",
-              () => {},
-              [
-                ["skip", "Skip"],
-                ["install", found.length ? "Install another copy" : "Install"],
-                ...(found.some(({ path }) => path.length > 0)
-                  ? [["replace", "Replace one existing bar"]]
-                  : []),
-              ],
-              null,
-              true,
-            );
+            layout.open = true;
+            let choice;
+            if (found.length) {
+              choice = field(
+                layout,
+                "Operation",
+                "skip",
+                () => {},
+                [
+                  ["skip", "Skip"],
+                  ["install", "Install another copy"],
+                  ...(found.some(({ path }) => path.length)
+                    ? [["replace", "Replace one existing bar"]]
+                    : []),
+                ],
+                null,
+                true,
+              );
+            } else {
+              const check = field(
+                layout,
+                "Install in " + name,
+                false,
+                () => {},
+                null,
+                null,
+                true,
+              );
+              choice = {
+                get value() {
+                  return check.checked ? "install" : "skip";
+                },
+                set value(value) {
+                  check.checked = value === "install";
+                },
+              };
+            }
             const existingPicker = found.length
               ? field(
                   layout,
@@ -5300,16 +5664,43 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               for (const e of entries)
                 e.choice.value = e.found.length ? "skip" : "install";
             });
-          candidates.push({ target, before, entries });
+          candidates.push({ target, before, entries, panel });
         }
+        if (!candidates.some(({ entries }) => entries.length)) {
+          el(
+            "p",
+            bulk,
+            "No editable views. Use Copy card YAML to install manually.",
+          );
+          return;
+        }
+        const targetPicker = field(
+          bulk,
+          "Destination dashboard",
+          "",
+          (value) => {
+            for (const candidate of candidates)
+              candidate.panel.hidden =
+                value !== candidate.target.id && value !== "*";
+          },
+          [
+            ["", "Select a dashboard"],
+            ...candidates.map(({ target }) => [target.id, target.title]),
+            ["*", "Multiple dashboards"],
+          ],
+          null,
+          true,
+        );
+        bulk.insertBefore(targetPicker.closest(".field"), groups);
         button(
           bulk,
-          "Review dashboard changes",
+          "Install",
           () =>
             run(async () => {
               ready();
               const changes = [];
-              for (const { target, before, entries } of candidates) {
+              for (const { target, before, entries, panel } of candidates) {
+                if (panel.hidden) continue;
                 const after = clone(before),
                   summary = [],
                   views = [];
@@ -5357,11 +5748,11 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               if (!changes.length)
                 throw Error("Select at least one view operation.");
               ask(
-                "Apply dashboard changes",
+                "Install on dashboard",
                 changes
                   .map((c) => c.target.title + "\n" + c.summary.join("\n"))
                   .join("\n\n") +
-                  "\n\nOther views stay as they are. Each dashboard gets its own verified backup.",
+                  "\n\nEach dashboard gets its own verified backup.",
                 () =>
                   run(async () => {
                     const results = [];
@@ -5371,7 +5762,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
                           c.target,
                           c.before,
                           c.after,
-                          "Bulk installation",
+                          "Install navigation bar",
                           null,
                           { barId, views: c.views },
                         );
@@ -5388,130 +5779,10 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             }),
           "primary",
         );
-
-        const targetSelect = field(
-          area,
-          "Target dashboard",
-          targets[0].id,
-          () => plans.replaceChildren(),
-          targets.map((t) => [t.id, t.title + " · " + t.url_path]),
-          null,
-          true,
-        );
-        const plans = el("div", area);
-        button(area, "Inspect dashboard", () =>
-          run(async () => {
-            ready();
-            plans.replaceChildren();
-            const target = targets.find((t) => t.id === targetSelect.value);
-            const before = await history.read(target.url_path);
-            if (
-              !before.views?.length ||
-              before.strategy ||
-              findSettingsCards(before).length
-            )
-              throw Error(
-                "Choose a standard dashboard without a management card.",
-              );
-            const card = {
-              type: "custom:floating-nav-bar",
-              settings_dashboard: this.path,
-              bar_id: barId,
-            };
-            before.views.forEach((view, i) => {
-              if (view.strategy || view.type === "panel" || view.panel) return;
-              const sections = view.type === "sections";
-              const groups = sections ? view.sections : [view];
-              groups?.forEach((group, j) => {
-                if (
-                  !Array.isArray(group.cards) ||
-                  (sections && group.type !== "grid")
-                )
-                  return;
-                const label =
-                  (view.title || view.path || "View " + (i + 1)) +
-                  (sections ? " · section " + (j + 1) : "");
-                const box = block(plans, label);
-                const plan = (op, index) => {
-                  if (target.id !== targetSelect.value) return;
-                  if (op === "Install") {
-                    let duplicate = false;
-                    dashboardCards(view, () => {
-                      duplicate = true;
-                    });
-                    if (duplicate) {
-                      message.textContent =
-                        "Use Install on Dashboard to explicitly request another copy.";
-                      return;
-                    }
-                  }
-                  const after = clone(before),
-                    v = after.views[i],
-                    cards = sections ? v.sections[j].cards : v.cards;
-                  const old = cards[index];
-                  if (op === "Remove") cards.splice(index, 1);
-                  else if (op === "Replace") cards[index] = { ...old, ...card };
-                  else cards.splice(index, 0, card);
-                  const description =
-                    op +
-                    " · " +
-                    target.title +
-                    " · " +
-                    label +
-                    " · card " +
-                    (index + 1) +
-                    " · " +
-                    (op === "Replace" || op === "Remove"
-                      ? old.bar_id || old.profile || "top"
-                      : "") +
-                    (op === "Remove"
-                      ? ""
-                      : " → " + (dft.bars[barId].name || barId));
-                  ask(
-                    op + " dashboard card",
-                    description +
-                      ". Create or use a private recovery dashboard, verify a complete backup, then write this change immediately. Review before accepting.",
-                    () =>
-                      run(() => execute(target, before, after, description)),
-                    {
-                      danger: op === "Remove" || op === "Replace",
-                      confirm: op,
-                    },
-                  );
-                };
-                for (const [where, n] of [
-                  ["first", 0],
-                  ["last", group.cards.length],
-                ])
-                  button(box, "Install " + where, () => plan("Install", n));
-                group.cards.forEach((existing, n) => {
-                  if (existing.type !== card.type) return;
-                  const line = row(box);
-                  el(
-                    "span",
-                    line,
-                    "Card " +
-                      (n + 1) +
-                      " · " +
-                      (existing.bar_id || existing.profile || "top"),
-                  );
-                  for (const op of ["Replace", "Remove"])
-                    button(line, op, () => plan(op, n));
-                });
-              });
-            });
-            if (!plans.children.length)
-              el(
-                "p",
-                plans,
-                "No eligible card groups. Use manual YAML for this layout.",
-              );
-          }),
-        );
       };
       button(
         section,
-        barId ? "Choose dashboard" : "Load recovery history",
+        barId ? "Install on dashboard…" : "Load recovery history",
         () => run(load),
       );
     };
@@ -5614,7 +5885,8 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
           },
           { name: suggested },
         );
-      button(presetMenu, "Save current settings as preset", () =>
+      const presetActions = el("div", presetBar, undefined, "preset-actions");
+      button(presetActions, "Save as preset", () =>
         newPreset("Save preset", name + " " + categoryLabel, () =>
           capturePreset(dft, global ? null : b, category, screen),
         ),
@@ -5684,7 +5956,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
         category === "configure"
           ? missingPresetButtons(dft, preset, screen)
           : [];
-      const sample = button(presetBar, "Preview", () => {
+      const sample = button(presetActions, "Preview", () => {
         const preset = current();
         if (!preset || problem(preset).length) return;
         this._tryOriginal = this._tryOriginal
@@ -5695,7 +5967,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
       });
       this._endSample = sample;
       const apply = button(
-        presetBar,
+        presetActions,
         "Apply preset",
         () => {
           const preset = current();
@@ -6441,10 +6713,10 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
         const libraryActions = actionMenu(top, "Manage selected button");
         this.preview = el("div", dock);
         const pick = button(library, (cur.name || id) + " ▾", () => {
-          library.querySelector(".popup")?.remove();
-          const menu = el("div", library, undefined, "popup");
-          menu.hidden = true;
-          menu.setAttribute("popover", "auto");
+          const menu = el("dialog", root, undefined, "button-picker");
+          menu.setAttribute("aria-label", "Select button");
+          menu.onclose = () => menu.remove();
+          el("h3", menu, "Select button");
           const search = field(
             menu,
             "Search buttons",
@@ -6454,7 +6726,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             null,
             true,
           );
-          const results = el("div", menu);
+          const results = el("div", menu, undefined, "picker-results");
           const filter = () => {
             results.replaceChildren();
             for (const k of keys) {
@@ -6467,7 +6739,7 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
               )
                 continue;
               const opt = button(results, item.name || k, () => {
-                closePopup(menu);
+                menu.close();
                 this._button = k;
                 this.render();
               });
@@ -6497,13 +6769,13 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
             (options[next] || (next < 0 ? search : options.at(-1)))?.focus();
           });
           filter();
-          openPopup(pick, menu);
-          search.focus();
-          menu.addEventListener("toggle", () => {
-            if (menu.hidden) menu.remove();
-          });
+          button(menu, "Cancel", () => menu.close());
+          dismissOnBackdrop(menu);
+          menu.showModal();
+          search.focus({ preventScroll: true });
         });
         pick.setAttribute("aria-label", "Select button");
+        pick.setAttribute("aria-haspopup", "dialog");
         button(libraryActions, "Duplicate", () =>
           ask(
             "Duplicate button",
@@ -6735,27 +7007,6 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
         );
       }
       explain();
-      const retention = field(
-        body,
-        "Reviewed dashboard backups to retain",
-        dft.dashboardRetention ?? 5,
-        (v) => {
-          if (!Number.isInteger(v) || v < 1 || v > 50) {
-            retention.sync(dft.dashboardRetention ?? 5);
-            return;
-          }
-          dft.dashboardRetention = v;
-          this.dirty();
-        },
-        null,
-        null,
-        true,
-      );
-      info(
-        retention.closest(".field").querySelector(".heading"),
-        "Dashboard backup retention",
-        "Choose 1–50 eligible reviewed copies per dashboard. Pending and protected backups are retained.",
-      );
       groupReset(
         body,
         "Restore screen defaults",
@@ -6947,10 +7198,6 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
     const clearance = el("div", card);
     clearance.setAttribute("aria-hidden", "true");
     const resize = () => {
-      card.style.setProperty(
-        "--panel-nav-height",
-        navigation.getBoundingClientRect().height + "px",
-      );
       clearance.style.height =
         previewClearance(
           dock.getBoundingClientRect().height,
@@ -6960,7 +7207,6 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
     if (typeof ResizeObserver !== "undefined") {
       this._previewObserver = new ResizeObserver(resize);
       this._previewObserver.observe(dock);
-      this._previewObserver.observe(navigation);
     }
     for (const n of tree.querySelectorAll(
       "textarea,input[type=file],select:not([aria-label])",
@@ -7013,6 +7259,15 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
         next.focus({ preventScroll: true });
     }
     this.restoreScroll(scrolls);
+    if (this._restorePositions) {
+      let index = 0;
+      for (let n = this.parentNode; n; n = n.parentNode || n.host)
+        if (n instanceof HTMLElement) {
+          const top = this._restorePositions[index++];
+          if (top != null && n.scrollTop !== top) n.scrollTop = top;
+        }
+      this._restorePositions = null;
+    }
     this.status();
   }
   syncRepeat() {
@@ -7034,6 +7289,8 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
     this.syncRepeat();
     this.lab?.dispose();
     this.lab = null;
+    for (const animation of this._comparison || []) animation.cancel();
+    this._comparison = [];
   }
   cycle() {
     const o = this.labOptions;
@@ -7063,17 +7320,44 @@ button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
       const marker = el("i", track);
       return [marker, pattern];
     });
+    el(
+      "p",
+      demo,
+      "Each dot uses the draft’s hide duration, return delay and return duration. Compare how the speed patterns move over the same distance.",
+    );
+    const comparison = el("p", demo);
+    comparison.setAttribute("role", "status");
     button(demo, "Play comparison", () => {
-      for (const [marker, pattern] of markers) {
-        marker.getAnimations().forEach((a) => a.cancel());
-        marker.animate([{ left: "0%" }, { left: "calc(100% - 10px)" }], {
-          duration: matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? 0
-            : 1000,
-          easing: pattern,
-          fill: "forwards",
-        });
+      for (const animation of this._comparison) animation.cancel();
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        comparison.textContent =
+          "Movement is disabled by your reduced-motion preference.";
+        return;
       }
+      const { hideMs, idleMs, showMs } = this.labOptions;
+      const total = hideMs + idleMs + showMs;
+      if (!total || (!hideMs && !showMs)) {
+        comparison.textContent =
+          "Set a hide or return duration above zero to compare movement.";
+        return;
+      }
+      comparison.textContent = "";
+      const start = document.timeline.currentTime;
+      this._comparison = markers.map(([marker, easing]) => {
+        const end =
+          "translateX(" +
+          Math.max(0, marker.parentElement.clientWidth - marker.offsetWidth) +
+          "px)";
+        const frames = [
+          { transform: "translateX(0)", offset: 0, easing },
+          { transform: end, offset: hideMs / total },
+          { transform: end, offset: (hideMs + idleMs) / total, easing },
+          { transform: "translateX(0)", offset: 1 },
+        ];
+        const animation = marker.animate(frames, { duration: total });
+        animation.startTime = start;
+        return animation;
+      });
     });
     const controls = body.querySelector(".quick");
     field(

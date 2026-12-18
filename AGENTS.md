@@ -40,7 +40,7 @@ Publish the approved portable visual and motion values only. Keep original dashb
 
 ## Dashboard recovery and editing standards
 
-Encrypt durable dashboard recovery snapshots before saving them. Require a secure browser context and use native authentication and dashboard APIs. Verify the backup, target identity and original configuration before writing. Reconcile interrupted operations against readback. Keep unresolved and manually protected copies. Confirm acceptance after the user reviews rendering.
+Encrypt durable dashboard recovery snapshots before saving them. Require a secure browser context and use native authentication and dashboard APIs. Verify the backup, target identity and original configuration before writing. Reconcile interrupted operations against readback. Store new recovery snapshots in authenticated Home Assistant user storage. Keep backup access scoped to the administrator who created or imported the record. Delete backups only after explicit user confirmation and preserve unresolved and manually protected copies. Confirm acceptance after the user reviews rendering.
 
 Indent child sections and start new item editors collapsed. Keep search inside its selector. Use compact menus for secondary actions. Use user-facing terminology for motion and state. Preserve editing context and unsaved drafts through foregrounding and reconnection. Use confirmations for consequential changes.
 

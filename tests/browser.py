@@ -18,9 +18,13 @@ fixture = """
     screens:{mobile:{visible:true}}},second:{name:'Secondary',position:'bottom',buttons:['settings']}}};
  window.fillRecovery=JSON.parse(localStorage.getItem('fillRecovery')||'null');
  window.dashboard=()=>({views:[{path:'one',title:'One',cards:[{type:'custom:floating-nav-settings',settings:structuredClone(data),...(fillRecovery?{button_fill_recovery:structuredClone(fillRecovery)}:{})}]}]});
- window.h={states:{'sensor.after':{state:'on'},'sensor.before':{state:'off'}},config:{},themes:{darkMode:false},language:'en',locale:{language:'en'},localize:x=>x,connection:{},panels:{test:{component_name:'lovelace'},demo:{title:'Demo'},private:{require_admin:true}},callWS:async({type,url_path,config})=>{
+ window.recoveryStore=JSON.parse(localStorage.recoveryStore||'{}');
+ window.h={user:{id:'admin',is_admin:true},states:{'sensor.after':{state:'on'},'sensor.before':{state:'off'}},config:{},themes:{darkMode:false},language:'en',locale:{language:'en'},localize:x=>x,connection:{},panels:{test:{component_name:'lovelace'},demo:{title:'Demo'},private:{require_admin:true}},callWS:async({type,url_path,config,key,value})=>{
+ if(type==='frontend/get_user_data')return {value:structuredClone(key?recoveryStore[key]??null:recoveryStore)};
+ if(type==='frontend/set_user_data'){recoveryStore[key]=structuredClone(value);localStorage.recoveryStore=JSON.stringify(recoveryStore);return}
+
  if(type==='config/entity_registry/list')return [{id:'stable',entity_id:'sensor.after'},{id:'other',entity_id:'sensor.before'}];
- if(type==='lovelace/dashboards/list')return [{id:'durable',url_path:'test',title:'Test'}];
+ if(type==='lovelace/dashboards/list')return [{id:'durable',url_path:'test',title:'Test',mode:'storage'}];
  if(url_path!=='test')throw Error('Invalid dashboard');
  if(type==='lovelace/config/save'){window.data=config.views[0].cards[0].settings;window.fillRecovery=config.views[0].cards[0].button_fill_recovery||null;localStorage.fillRecovery=JSON.stringify(fillRecovery);localStorage.saved=JSON.stringify(data)}
  return dashboard()}};
@@ -44,8 +48,9 @@ with sync_playwright() as p:
     t.on("dialog",lambda d:d.accept())
     t.route("**/*",lambda r:r.fulfill(body="<html><body style='margin:0'></body></html>",content_type="text/html"))
     ev=t.evaluate
-    def load(previous=False):
+    def load(previous=False, clean=False):
         t.goto("http://localhost/test/one")
+        if clean: ev("localStorage.clear();sessionStorage.clear()")
         t.add_script_tag(path=os.environ["BUBBLE_JS"],type="module")
         if previous:
             t.add_script_tag(content=old)
@@ -101,9 +106,9 @@ with sync_playwright() as p:
     ev("tab('buttons');m._button='star';m.render()")
     assert ev("m.shadowRoot.querySelectorAll('.preview-item').length===3")
     assert ev("""()=>{const i=q('[aria-label="Preview theme"]');i.value='dark';i.onchange();return m.preview.style.background.includes('32, 36, 41')&&h.themes.darkMode===false}""")
-    action_position=ev("""()=>{const i=q('[aria-label="Action"]');i.scrollIntoView({block:'center'});i.focus();const y=scrollY;i.value='toggle';i.onchange();return [Math.min(y,document.scrollingElement.scrollHeight-innerHeight),scrollY,i.closest('details').open,i.isConnected]}""")
+    action_position=ev("""()=>{const i=q('[aria-label="Action type"]');i.scrollIntoView({block:'center'});i.focus();const y=scrollY;i.value='toggle';i.onchange();return [Math.min(y,document.scrollingElement.scrollHeight-innerHeight),scrollY,i.closest('details').open,i.isConnected]}""")
     assert action_position[0]>0 and abs(action_position[0]-action_position[1])<5 and all(action_position[2:]),action_position
-    assert ev("""async()=>{const ds=await destinations(h);return ds.some(d=>d.path==='/test/one')&&ds.some(d=>d.path==='/demo')&&!ds.some(d=>d.path==='/private')&&followDashboard({action:'navigate',dashboardId:'durable',navigation_path:'/old/one'},await listDashboards(h)).navigation_path==='/test/one'}""")
+    assert ev("""async()=>{const ds=await destinations({...h,user:{is_admin:false}});return ds.some(d=>d.path==='/test/one')&&ds.some(d=>d.path==='/demo')&&!ds.some(d=>d.path==='/private')&&followDashboard({action:'navigate',dashboardId:'durable',navigation_path:'/old/one'},await listDashboards(h)).navigation_path==='/test/one'}""")
     assert ev("""()=>{tab('lab');btn('Scroll down').click();let ok=m.lab.hidden;btn('Reset to visible').click();return ok&&!m.lab.hidden}""")
     assert ev("""()=>{tab('bars');btn('Pin floating preview').click();scrollTo(0,document.documentElement.scrollHeight);return box(m.saveBtn).bottom<box(q('.preview-dock')).top}""")
     assert ev("""()=>{const bar=m.draft.bars.true,old=JSON.stringify([bar.buttons,bar.placements,bar.exceptions]);tab('appearance');btn('Reset appearance settings').click();confirmEdit();return !bar.height&&old===JSON.stringify([bar.buttons,bar.placements,bar.exceptions])}""")
@@ -115,7 +120,7 @@ with sync_playwright() as p:
     t.wait_for_timeout(100)
     load()
     assert ev("!data.bars.third&&data.bars.true.name==='Renamed'")
-    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});tab('buttons');m._button='star';m.render();const select=type=>[...m.shadowRoot.querySelectorAll('ha-selector')].find(n=>type in n.selector&&!n.disabled);select('icon').dispatchEvent(new CustomEvent('value-changed',{detail:{value:'mdi:test'}}));q('ha-selector[aria-label="Active color"]').dispatchEvent(new CustomEvent('value-changed',{detail:{value:[1,2,3]}}));return m.draft.buttons.star.icon==='mdi:test'&&m.draft.buttons.star.activeColor==='#010203'&&!!select('ui_action')&&!!select('entity')}""")
+    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});tab('buttons');m._button='star';m.render();const select=type=>[...m.shadowRoot.querySelectorAll('ha-selector')].find(n=>type in n.selector&&!n.disabled);select('icon').dispatchEvent(new CustomEvent('value-changed',{detail:{value:'mdi:test'}}));q('.field:has([aria-label="Active color"]) .color-choice').click();const hex=q('dialog [aria-label="Hex color value"]');hex.value='#010203';hex.oninput();btn('Use color').click();return m.draft.buttons.star.icon==='mdi:test'&&m.draft.buttons.star.activeColor==='#010203'&&!!select('ui_action')&&!!select('entity')}""")
     ev("window.cfg="+__import__("json").dumps(cfg))
     ev("""()=>{window.a=add(cfg);window.b=add({...cfg,bar_id:'second'});window.nested=document.createElement('div');nested.style='overflow:auto;height:80px';nested.innerHTML='<div style="height:500px"></div>';document.body.append(nested)}""")
     t.wait_for_timeout(200)
@@ -174,13 +179,26 @@ with sync_playwright() as p:
       const o=all('details').find(x=>x.dataset.sectionKey?.includes('settings overrides')&&x.querySelector('summary').textContent==='Replica');const size=o.querySelector('input[aria-label="Icon size (px)"]');size.value='35';size.oninput();
       return m.draft.bars.second.buttons.includes(copyId)&&m.draft.bars.second.exceptions[m.draft.bars.second.placements.at(-1).id].iconSize===35&&!m.draft.buttons[copyId].iconSize}""")
     assert ev("""()=>{tab('buttons');btn('Delete button').click();const warning=q('dialog[open]').textContent;btn('Cancel').click();return warning.includes('Secondary')&&!!m.draft.buttons[copyId]}""")
-    assert ev("""()=>{const input=fieldBy('Icon color');const colors=input.closest('.colors');colors.querySelector('.segments button').click();colors.querySelector('.fallback').click();
-      [...colors.querySelectorAll('.palette-row')].find(n=>n.textContent==='red').click();return m.draft.buttons[copyId].iconColor==='#ff0000'}""")
-    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});customElements.define('ha-selector-ui_color',class extends HTMLElement{});
-    m.style.setProperty('--primary-color','#123456');m.render();let colors=fieldBy('Active color').closest('.colors');
-    colors.querySelector('.segments button').click();const palette=colors.querySelector('ha-selector[aria-label="Active color named colors"]');
-    palette.dispatchEvent(new CustomEvent('value-changed',{detail:{value:'primary'}}));
-    colors.querySelector('.segments button:last-child').click();return m.draft.buttons[copyId].activeColor==='#123456'&&fieldBy('Active color').value==='#123456'&&palette.hidden}""")
+    assert ev("""()=>{const input=fieldBy('Icon color');input.closest('.field').querySelector('.color-choice').click();
+      const dialog=q('.color-dialog[open]'),search=dialog.querySelector('input[type="search"]');
+      search.value='red';search.oninput();
+      [...dialog.querySelectorAll('.palette-row')].find(n=>n.textContent==='red').click();
+      const hex=dialog.querySelector('[aria-label="Hex color value"]');
+      if(hex.value!=='#ff0000'||dialog.querySelector('[type="color"]').value!=='#ff0000')return false;
+      hex.value='#incorrect';hex.oninput();if(!btn('Use color').disabled)return false;
+      hex.value='#ff0000';hex.oninput();btn('Use color').click();
+      return m.draft.buttons[copyId].iconColor==='#ff0000'}""")
+    assert ev("""()=>{customElements.define('ha-selector',class extends HTMLElement{});
+      m.style.setProperty('--primary-color','#123456');m.render();
+      const original=m.draft.buttons[copyId].activeColor;
+      fieldBy('Active color').closest('.field').querySelector('.color-choice').click();
+      const dialog=q('.color-dialog[open]');
+      [...dialog.querySelectorAll('.palette-row')].find(n=>n.textContent==='primary').click();
+      dialog.querySelector('input[type=color]').value='#654321';
+      dialog.querySelector('input[type=color]').oninput();
+      if(dialog.querySelector('[aria-label="Hex color value"]').value!=='#654321')return false;
+      [...dialog.querySelectorAll('button')].find(n=>n.textContent==='Cancel').click();
+      return m.draft.buttons[copyId].activeColor===original}""")
     for width,height in [(320,660),(390,844),(844,390),(820,1180),(1280,720)]:
         t.set_viewport_size({'width':width,'height':height})
         for name in ['bars','buttons','lab','appearance','advanced']:
@@ -200,7 +218,7 @@ with sync_playwright() as p:
       if(bar.name!=='Layout'||bar.placements[0].id===m.draft.configure.placements[0].id)return false;
       for(let n=0;n<2;n++){fieldBy('Add button').value='star';btn('Add button').click()}
       const [first,second]=bar.placements.slice(-2);if(first.id===second.id)return false;
-      const panel=all('.gestures').at(-1);let input=panel.querySelector('[aria-label="Action"]');
+      const panel=all('.gestures').at(-1);let input=panel.querySelector('[aria-label="Action type"]');
       input.value='none';input.onchange();
       const items=()=>resolve(m.draft,{bar_id:m._selected}).items.slice(-2);
       if(items()[0].tap_action.action!=='navigate'||items()[1].tap_action.action!=='none')return false;
@@ -244,9 +262,9 @@ with sync_playwright() as p:
     }""")
     for width,height in [(320,660),(390,844),(844,390),(820,1180),(1280,720)]:
         t.set_viewport_size({'width':width,'height':height})
-        assert ev("""()=>{tab('lab');scrollTo(0,document.documentElement.scrollHeight);
+        assert ev("""()=>{tab('lab');if(!m._pinned)btn('Pin floating preview').click();scrollTo(0,document.documentElement.scrollHeight);
           const dock=box(q('.preview-dock')),tools=box(q('.transport'));
-          return dock.top>=-1&&tools.bottom<=dock.bottom+1&&box(m.preview).top>=dock.top-1&&box(m.saveBtn).top>=dock.bottom
+          return dock.top>=-1&&tools.bottom<=dock.bottom+1&&box(m.preview).top>=dock.top-1&&box(m.saveBtn).bottom<=dock.top&&q(".bar-tools").parentNode!==q(".preview-dock")
         }"""),width
     # A dialog element double exercises the registered Home Assistant branch.
     assert ev("""async()=>{
@@ -269,8 +287,7 @@ with sync_playwright() as p:
               const equal=JSON.stringify(sizes(pair[0]))===JSON.stringify(sizes(pair[1]));
               return equal&&m.preview.style.background.includes(dark?'32, 36, 41':'238, 242, 246')&&q('ha-card').scrollWidth<=innerWidth+1;
             }""",dark),(dark,width)
-    ev("localStorage.clear()")
-    load()
+    load(clean=True)
     ev("""()=>{window.data={starter:'original'};m.setConfig({settings:data});
       window.a=add({bar_id:'top',settings_dashboard:'test'});
       window.b=add({bar_id:'bottom',settings_dashboard:'test'})}""")
@@ -300,14 +317,14 @@ with sync_playwright() as p:
       btn('Apply preset').click();q('dialog[open] button').click();if(JSON.stringify(m.draft)!==before)return false;
       btn('Apply preset').click();confirmEdit();const b=m.draft.bars.true;
       if(b.height!==65||!b.transparentButtons||!b.screens.mobile.visible||b.buttons[0]!=='star')return false;
-      btn('Save current settings as preset').click();q('dialog[open] input').value='Personal look';confirmEdit();
+      btn('Save as preset').click();q('dialog[open] input').value='Personal look';confirmEdit();
       const appearanceId=Object.keys(m.draft.presets)[0];
       tab('lab');switchBar('');select('original-mobile-motion');btn('Preview').click();
       if(m.labOptions.hideMs!==1000||m.draft.motion.hideMs===1000)return false;
       btn('Apply preset').click();confirmEdit();
       if(m.draft.motion.hideMs!==1000||b.hideMs||!m.draft.presets[appearanceId])return false;
       tab('bars');switchBar('true');
-      btn('Save current settings as preset').click();q('dialog[open] input').value='Portable arrangement';confirmEdit();
+      btn('Save as preset').click();q('dialog[open] input').value='Portable arrangement';confirmEdit();
       const configureId=Object.keys(m.draft.presets).find(k=>k!==appearanceId);
       if(m.draft.presets[configureId].category!=='configure'||m.draft.presets[configureId].base.height)return false;
       switchBar('second');select(configureId);
@@ -348,31 +365,29 @@ with sync_playwright() as p:
       const target={mode:'storage',url_path:'sample-panel',title:'Sample',id:'abc'};
       const rows=[target],before={views:[{cards:[{type:'markdown',content:'keep'}]}]},after=structuredClone(before);
       after.views[0].cards.push({type:'custom:floating-nav-bar',bar_id:'top'});
-      const docs={'sample-panel':structuredClone(before)};let blocked=true;
+      const docs={'sample-panel':structuredClone(before)}, storage={};let blocked=true,writes=0;
       const admin={user:{is_admin:true},callWS:async req=>{
         if(req.type==='lovelace/dashboards/list')return rows;
-        if(req.type==='lovelace/dashboards/create'){rows.push({...req,id:'vault'});return rows.at(-1)}
-        if(req.type==='lovelace/config/save'){if(blocked&&req.config.floatingNavEncrypted&&docs[req.url_path])return;docs[req.url_path]=structuredClone(req.config);return}
+        if(req.type==='frontend/get_user_data')return {value:structuredClone(req.key?storage[req.key]??null:storage)};
+        if(req.type==='frontend/set_user_data'){if(!blocked)storage[req.key]=structuredClone(req.value);return}
+        if(req.type==='lovelace/config/save'){writes++;docs[req.url_path]=structuredClone(req.config);return}
         return structuredClone(docs[req.url_path])
       }};
-      await unlockVault(admin,'recovery test passphrase',false);
       try{await changeDashboard(admin,target,before,after,'add');return false}catch{}
-      if(!sameConfig(docs[target.url_path],before))return false;
+      if(writes||!sameConfig(docs[target.url_path],before))return false;
       blocked=false;await changeDashboard(admin,target,before,after,'add');
       let history=await dashboardHistory(admin);
       if(!sameConfig(history.records[0].before,before)||history.records[0].status!=='pending')return false;
-      await unlockVault(admin,'recovery test passphrase',false);
       try{await changeDashboard(admin,target,before,after,'conflict');return false}catch{}
       await acceptDashboard(admin,history.records[0].id);
       await changeDashboard(admin,target,after,before,'restore',history.records[0].id);
       history=await dashboardHistory(admin);
       return sameConfig(history.records[0].before,after)&&sameConfig(docs[target.url_path],before)
     }""")
-    assert ev("""()=>{h.user={id:'demo'};m.hass=h;tab('lab');m.rememberSession();
+    assert ev("""()=>{m.hass=h;tab('lab');m.rememberSession();
       const panel=document.createElement('floating-nav-settings');panel.hass=h;panel.setConfig({settings:data});document.body.append(panel);
       const ok=panel._tab==='lab'&&panel._dirty&&panel.draft.motion.hideMs===1000;panel.remove();return ok}""")
-    ev("localStorage.clear()")
-    load()
+    load(clean=True)
     assert ev("""async()=>{
       const target={mode:'storage',url_path:'sample-panel',title:'Sample',id:'abc'};
       const rows=[target],original=h.callWS;
@@ -387,21 +402,35 @@ with sync_playwright() as p:
         return original(req)
       };
       tab('bars');
-      await unlockVault(h,'recovery test passphrase',false);
-      const inspect=async()=>{btn('Choose dashboard').click();await new Promise(r=>setTimeout(r,350));btn('Inspect dashboard').click();await new Promise(r=>setTimeout(r,350))};
-      await inspect();btn('Install first').click();if(rows.length!==1||list().length!==1)return false;
-      confirmEdit();await new Promise(r=>setTimeout(r,350));if(list()[0].bar_id!=='true'||list()[1].content!=='keep')return false;
-      m._selected='second';m.render();await inspect();btn('Replace').click();confirmEdit();await new Promise(r=>setTimeout(r,350));
+      const pause=()=>new Promise(r=>setTimeout(r,180));
+      const inspect=async (value='abc')=>{
+        btn('Install on dashboard…').click();await pause();
+        const select=q('[aria-label="Destination dashboard"]');
+        if(!select)throw Error("Missing dashboard selector: "+q("ha-card").innerText.slice(-850));
+        select.value=value;select.onchange();
+      };
+      const install=async()=>{
+        btn('Install').click();await wait();confirmEdit();await pause();
+      };
+      await inspect();
+      const check=q('[aria-label^="Install in "]');check.checked=true;
+      btn('Install').click();await wait();if(rows.length!==1||list().length!==1)return false;
+      confirmEdit();await pause();
+      if(list()[0].bar_id!=='true'||list()[1].content!=='keep')return false;
+      if(q('a[target="_blank"]').href!=='http://localhost/sample-panel')return false;
+      if(!btn('Restore previous dashboard'))return false;
+      m._selected='second';m.render();await inspect();
+      q('[aria-label="Operation"]').value='replace';await install();
       if(list()[0].bar_id!=='second')return false;
-      await inspect();btn('Remove').click();confirmEdit();await new Promise(r=>setTimeout(r,350));
+      m.render();await inspect();
+      btn('Remove installation').click();confirmEdit();await pause();
       if(list().length!==1||list()[0].content!=='keep')return false;
-      tab('advanced');btn('Load recovery history').click();await new Promise(r=>setTimeout(r,350));btn('Undo change').click();await new Promise(r=>setTimeout(r,350));confirmEdit();await new Promise(r=>setTimeout(r,350));
+      tab('advanced');btn('Load recovery history').click();await pause();
+      btn('Undo change').click();await pause();confirmEdit();await pause();
       const history=await dashboardHistory(h);
       if(list()[0].bar_id!=='second'||list()[1].content!=='keep'||history.records.length!==4)return false;
-      if(JSON.stringify(docs[vaultPath]).includes('markdown')||!docs[vaultPath].floatingNavEncrypted)return false;
+      if(JSON.stringify(recoveryStore).includes('markdown'))return false;
       const independent={...h,connection:{}};
-      try{await unlockVault(independent,'incorrect passphrase');return false}catch{}
-      await unlockVault(independent,'recovery test passphrase');
       if((await dashboardHistory(independent)).records.length!==4)return false;
       const added=history.records.at(-1),edited=structuredClone(added.after);
       edited.views[0].sections[0].cards[1].content='independent change';
@@ -409,13 +438,65 @@ with sync_playwright() as p:
       if(reverted.views[0].sections[0].cards[0].content!=='independent change')return false;
       rows.push({mode:'storage',url_path:'another-panel',id:'xyz',title:'Another'});
       docs['another-panel']={views:[{path:'one',cards:[]},{path:'two',cards:[]},{path:'panel',type:'panel',cards:[{type:'markdown'}]}]};
-      m._selected='true';tab('bars');btn('Choose dashboard').click();await new Promise(r=>setTimeout(r,350));
+      m._selected='true';tab('bars');await inspect('*');
       const operations=[...m.shadowRoot.querySelectorAll('[aria-label="Operation"]')];
-      if(operations.length!==3)return false;
-      for(const action of operations)action.value=action.options[2]?'replace':'install';
-      btn('Review dashboard changes').click();await wait();confirmEdit();await new Promise(r=>setTimeout(r,550));
+      const views=[...m.shadowRoot.querySelectorAll('[aria-label^="Install in "]')];
+      if(operations.length!==1||views.length!==2)return false;
+      operations[0].value='replace';
+      views.forEach(x=>x.checked=true); await install();
       return (await dashboardHistory(h)).records.length===6&&docs['another-panel'].views.slice(0,2).every(v=>v.cards[0]?.type==='custom:floating-nav-bar')&&docs['another-panel'].views[2].cards[0].type==='markdown';
     }""")
+    assert ev("""async()=>{
+      const history=await dashboardHistory(h), pending=history.records.find(r=>r.status==='pending');
+      if(!pending)return false;
+      try{await deleteRecovery(h,[pending.id]);return false}catch{}
+      for(const record of history.records) await updateRecovery(h,record.id,r=>r.status='resolved');
+      await updateRecovery(h,pending.id,r=>r.protected=true);
+      tab('advanced');btn('Load recovery history').click();await wait();
+      if(!btn('Delete all backups').disabled)return false;
+      const purge=[...m.shadowRoot.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent==='Purge dashboard backups');
+      purge.open=true;
+      const checks=purge.querySelectorAll('input[type=checkbox]');
+      for(const check of [...checks].slice(0,2)){check.checked=true;check.onchange()}
+      btn('Delete selected').click();btn('Cancel').click();
+      if((await dashboardHistory(h)).records.length!==history.records.length)return false;
+      btn('Delete selected').click();confirmEdit();await wait();
+      if((await dashboardHistory(h)).records.length!==history.records.length-2)return false;
+      await updateRecovery(h,pending.id,r=>r.protected=false);
+      btn('Load recovery history').click();await wait();
+      btn('Delete all backups').click();confirmEdit();await wait();
+      return (await dashboardHistory(h)).records.length===0;
+    }""")
+    assert ev("""async()=>{
+      const phrase='a disposable fixture passphrase';
+      const {records}=await dashboardHistory(h);
+      if(records.length)return false;
+      const original=h.callWS,legacy={id:'legacy-vault',mode:'storage',url_path:vaultPath,require_admin:true};
+      const material=await crypto.subtle.importKey("raw",new TextEncoder().encode(phrase),"PBKDF2",false,["deriveKey"]);
+      const earlier={
+        id:'legacy-id',target:{id:'abc',url_path:'sample-panel',title:'Sample'},version:'0.4.1',
+        before:{views:[{cards:[]}]},after:{views:[{cards:[{type:'custom:floating-nav-bar',bar_id:'true'}]}]},
+        date:'2026-01-01T00:00:00.000Z',description:'Earlier install',status:'accepted'
+      };
+      const vault={views:[],floatingNavEncrypted:await sealHistory({material},[earlier],crypto.getRandomValues(new Uint8Array(16)))};
+      let vaultWrites=0;
+      h.callWS=async req=>{
+        if(req.type==='lovelace/dashboards/list')return [...await original(req),legacy];
+        if(req.url_path===vaultPath){
+          if(req.type!=='lovelace/config')vaultWrites++;
+          return structuredClone(vault);
+        }
+        return original(req);
+      };
+      try{await previousDashboardBackups(h,'wrong fixture passphrase');return false}catch{}
+      tab('advanced');btn('Load recovery history').click();await wait();
+      q('[aria-label="Previous recovery passphrase"]').value=phrase;
+      btn('Import backups').click();
+      for(let i=0;i<10&&!Object.values(recoveryStore).some(Boolean);i++)await wait();
+      const imported=(await dashboardHistory(h)).records;
+      return !vaultWrites&&imported.length===1&&sameConfig(imported[0],earlier);
+    }""")
+    print("Dashboard installation, restoration and purge checks passed")
     # Verify rendered controls, dropdown geometry and actual buttons, across responsive sizes.
     load()
     for width,height in [(320,660),(820,1000),(1280,740)]:
@@ -439,7 +520,7 @@ with sync_playwright() as p:
               tab('buttons');
               m._button='star';m.render();
               const pick=btn('Select button');if(box(pick).width<150)return ['narrow picker'];
-              pick.click();const search=q('.popup:not([hidden]) input');
+              pick.click();const search=q('.button-picker[open] input');
               if(!search||box(search).width<140)return ['narrow search'];
               search.value='energy';search.oninput();search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
               if(m._button!=='energy')return ['search selection'];
@@ -502,7 +583,10 @@ with sync_playwright() as p:
       const target=tap.querySelector('ha-selector[aria-label="Independent action target"]');
       const brightness=tap.querySelector('ha-selector[aria-label="Brightness"]');
       if(!target||!brightness)return false;
-      change(target,{device_id:'sample-device'});
+      change(target,{entity_id:['light.one','light.two'],device_id:'sample-device'});
+      change(target,{entity_id:['light.two'],device_id:'sample-device'});
+      if(target.value.entity_id.join(',')!=='light.two' ||
+         m.draft.buttons.star.tap_action.target.entity_id.join(',')!=='light.two')return false;
       change(brightness,65);
       const bound=()=>safeButton(m.draft.buttons.star,h.states,resolve(),0).tap_action;
       if(bound().target.device_id!=='sample-device'||bound().data.brightness_pct!==65)return false;
@@ -514,6 +598,49 @@ with sync_playwright() as p:
       m.draft.buttons.star.show_background=true;
       await m.save();await m.reload();
       return m.draft.buttons.star.show_background&&m.draft.buttons.star.tap_action.targetSource==='associated'&&m.draft.buttons.star.tap_action.data.brightness_pct===65;
+    }""")
+    t.emulate_media(reduced_motion="no-preference")
+    assert ev("""async()=>{
+      tab('lab');const demo=q('.pattern-demo');demo.open=true;
+      m.labOptions.hideMs=450;m.labOptions.showMs=300;m.labOptions.idleMs=50;
+      btn('Play comparison').click();
+      const tracks=[...demo.querySelectorAll('.pattern-track i')];
+      await new Promise(r=>setTimeout(r,140));
+      const points=tracks.map(n=>box(n).x);
+      if(new Set(points.map(Math.round)).size<3)return false;
+      await new Promise(r=>setTimeout(r,750));
+      if(!tracks.every(n=>!n.getAnimations().length))return false;
+      btn('Play comparison').click();
+      if(!tracks.every(n=>n.getAnimations().length===1))return false;
+      window.dispatchEvent(new PageTransitionEvent('pagehide'));
+      return tracks.every(n=>!n.getAnimations().length);
+    }""")
+    assert ev("""async()=>{
+      m._screen='mobile';tab('appearance');
+      const control=q('input[aria-label="Max width (px)"]');
+      if(!control)return false;
+      for(let n=control;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;
+      control.scrollIntoView({block:'center'});
+      for(let i=0;i<3;i++){
+        const value=String(Number(control.value)+3);
+        const before=m.preview.innerHTML;
+        const y=scrollY,controlParent=control.closest('details');
+        window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+        window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        control.value=value;control.onchange();
+        const state=JSON.stringify(m.draft),preview=m.preview.innerHTML;
+        if(before===preview)return false;
+        await wait();m.hass={...h};m.setConfig({settings:data});
+        if(!control.isConnected||!controlParent.open||Math.abs(scrollY-y)>3||
+           JSON.stringify(m.draft)!==state||m.preview.innerHTML!==preview)return false;
+      }
+      return true;
+    }""")
+    t.emulate_media(reduced_motion="reduce")
+    assert ev("""()=>{
+      tab('lab');q('.pattern-demo').open=true;btn('Play comparison').click();
+      return q('.pattern-demo [role="status"]').textContent.includes('reduced-motion') &&
+        !q('.pattern-demo i').getAnimations().length;
     }""")
     assert not errors,errors
     print("Browser checks passed")

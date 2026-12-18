@@ -1,8 +1,10 @@
-v0.4.1 — Keep panel navigation accessible while editing, set action targets and parameters visually, and start with transparent button backgrounds.
+v0.5.0 — Install with automatic verified backups, keep recovery copies until you delete them, and continue editing after returning to the app. This update also adds a shared color picker and improves pinned previews, motion comparisons and action targeting.
 
-- Returning to Nav Bars preserves the selected panel and draft. The preview stays below the navigation while scrolling, with optional bottom pinning.
-- Tap, Double tap and Hold can configure a Home Assistant action separately. Use the button’s associated entity or choose an independent target. Parameters follow the selected action.
-- Existing saved button backgrounds migrate once. The first save retains a recovery copy in the settings card. Download it from Backup & Restore if needed. Later intentional fills are preserved.
-- Related controls and footer actions align on wide screens and reflow at narrow widths.
+Dashboard writes require a secure Home Assistant connection. To bring forward backups from an earlier release, import them in Backup & Restore using the original recovery passphrase.
 
-Verified with 133 resolver assertions, a populated v0.4.0 Chromium upgrade, Bubble Card 3.4.3, and Semgrep. Live Home Assistant action pickers and Companion App behavior remain separate checks.
+- Install a saved bar on selected dashboard views and review the result with direct open and restore actions.
+- Dashboard backups belong to the signed-in Home Assistant account. New backups require no app passphrase. Import earlier backups with the existing recovery passphrase.
+- Keep backups until you explicitly delete them. Review and delete one, several, or all eligible copies. Pending and protected copies remain available.
+- Preserve editor context as the app resumes. Pin the bar or button preview independently of navigation. Motion Lab keeps its transport with the preview.
+- Use compact controls, searchable button selection, synchronized hex, spectrum and named color selection, and visibly different animation patterns.
+- Choose the button’s default entity or independent targets when the action needs a target. Remove one target without discarding the others or changing action parameters.
