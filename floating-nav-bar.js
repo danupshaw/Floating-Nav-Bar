@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.4.0 — Navigation Management Center */
-const VERSION = "0.4.0";
+/* Floating Nav Bar 0.4.1 — Navigation Management Center */
+const VERSION = "0.4.1";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -15,7 +15,7 @@ const DEFAULTS = {
     iconSize: 23,
     buttonHeight: 40,
     showLabels: false,
-    buttonBackground: true,
+    buttonBackground: false,
     align: "center",
     xOffset: 0,
   },
@@ -197,12 +197,60 @@ function originalStarter() {
     },
   };
 }
+// Traverse only configuration layers that own button appearances.
+function migrateButtonFills(settings) {
+  if (settings.buttonFillMigration === 1) return;
+  const clear = (layer) => {
+    if (!layer || typeof layer !== "object") return;
+    for (const key of [
+      "buttonBackground",
+      "show_background",
+      "state_background",
+    ])
+      if (Object.hasOwn(layer, key)) layer[key] = false;
+  };
+  const scope = (layer) => {
+    clear(layer);
+    for (const button of [
+      ...Object.values(layer?.exceptions || {}),
+      ...Object.values(layer?.buttonOverrides || {}),
+    ])
+      clear(button);
+  };
+  for (const layer of [
+    settings.appearance,
+    settings.configure,
+    ...Object.values(settings.screenDefaults || {}),
+    ...Object.values(settings.bars || {}),
+    ...Object.values(settings.profiles || {}),
+  ]) {
+    scope(layer);
+    Object.values(layer?.screens || {}).forEach(scope);
+  }
+  Object.values(settings.buttons || {}).forEach(clear);
+  for (const preset of Object.values(settings.presets || {})) {
+    scope(preset?.base);
+    Object.values(preset?.screens || {}).forEach(scope);
+  }
+  settings.buttonFillMigration = 1;
+}
+function rememberButtonFillRecovery(card, previous, next) {
+  if (
+    !card.button_fill_recovery &&
+    previous?.buttonFillMigration !== 1 &&
+    next?.buttonFillMigration === 1 &&
+    Object.keys(previous || {}).some((k) => k !== "starter")
+  ) {
+    card.button_fill_recovery = JSON.parse(JSON.stringify(previous));
+  }
+}
 function migrateSettings(input = {}, editing = true) {
   const fresh =
     input?.starter === "original" && Object.keys(input).length === 1;
   const out = JSON.parse(
     JSON.stringify(fresh ? originalStarter() : input || {}),
   );
+  migrateButtonFills(out);
   out.schemaVersion = 2;
   if (editing) out.presets = normalizePresets(out.presets);
   if (!out.bars) {
@@ -415,6 +463,7 @@ function applySettingsSave(dashboard, baseline, draft) {
     JSON.stringify(cards[0].settings || {}) !== JSON.stringify(baseline || {})
   )
     throw Error("Settings changed elsewhere. Reload before saving.");
+  rememberButtonFillRecovery(cards[0], baseline, draft);
   cards[0].settings = JSON.parse(JSON.stringify(draft));
   return next;
 }
@@ -642,31 +691,6 @@ function cardYaml(id, path) {
     "",
   ].join("\n");
 }
-// Identify legacy factory bars by their verified design properties and stable starter identity.
-function legacyOriginal(settings, id, bar) {
-  if (
-    !Object.hasOwn(settings.profiles || {}, id) ||
-    !Object.hasOwn(DEFAULTS.profiles, id)
-  )
-    return false;
-  const original = settings.profiles[id];
-  const design = originalDesign(
-    id.endsWith("top") ? "top" : "bottom",
-    id.startsWith("desktop_") ? "desktop" : "mobile",
-  );
-  return (
-    [
-      "position",
-      "width",
-      "height",
-      "backgroundOpacity",
-      "buttonBackground",
-      "borderTop",
-      "borderBottom",
-    ].every((key) => original[key] === design[key]) &&
-    bar?.buttonBackground === false
-  );
-}
 function resolve(settings = {}, config = {}, width = 1024) {
   settings = migrateSettings(settings, false);
   const p = chooseBar(settings, config, width);
@@ -750,34 +774,14 @@ function resolve(settings = {}, config = {}, width = 1024) {
   n("darkBackgroundOpacity", 0, 1, x.backgroundOpacity);
   const buttons = catalog(settings);
 
-  const original = legacyOriginal(
-    settings,
-    config.bar_id ?? config.profile ?? "top",
-    p,
-  );
   x.items = (Array.isArray(x.buttons) ? x.buttons : []).flatMap((key, i) => {
     if (typeof key !== "string" || !Object.hasOwn(buttons, key)) return [];
     const pid = x.placements?.[i]?.key === key ? x.placements[i].id : null;
     const definition = buttons[key];
-    const legacyFill =
-      original &&
-      ["lights", "security", "climate"].includes(key) &&
-      definition.show_background === true &&
-      definition.icon ===
-        {
-          lights: "mdi:lightbulb",
-          security: "mdi:shield-home",
-          climate: "mdi:thermostat",
-        }[key] &&
-      Object.keys(definition).every((key) =>
-        ["name", "icon", "tap_action", "show_background"].includes(key),
-      ) &&
-      definition.tap_action?.action === "none";
     return [
       {
         ...buttonDefaults(x),
         ...definition,
-        ...(legacyFill ? { show_background: false } : {}),
         ...p.buttonOverrides?.[key],
         ...p.baseExceptions?.[pid],
         ...p.screenExceptions?.[pid],
@@ -855,10 +859,50 @@ function safeButton(b, states, opts, i) {
     !["unknown", "unavailable"].includes(states[raw.entity].state);
   if (!exists && (raw.entity || entityRegistryId)) {
     delete out.entity;
-    for (const k of ["tap_action", "hold_action", "double_tap_action"])
-      if (out[k] && !["navigate", "url", "none"].includes(out[k].action))
-        out[k] = { action: "none" };
-    out.icon = out.icon || "mdi:alert-circle-outline";
+    out.icon ||= "mdi:alert-circle-outline";
+  }
+  for (const key of ["tap_action", "double_tap_action", "hold_action"]) {
+    const { targetSource, ...action } = out[key] || { action: "none" };
+    const service = ["perform-action", "call-service"].includes(action.action);
+    if (service && targetSource === "associated") {
+      if (!exists) {
+        out[key] = { action: "none" };
+        continue;
+      }
+      action.target = { entity_id: raw.entity };
+      for (const field of ["data", "service_data"])
+        if (action[field] && Object.hasOwn(action[field], "entity_id")) {
+          action[field] = { ...action[field] };
+          delete action[field].entity_id;
+        }
+    } else if (
+      !exists &&
+      (raw.entity || entityRegistryId) &&
+      !["navigate", "url", "none"].includes(action.action) &&
+      !(
+        service &&
+        (targetSource === "independent" ||
+          action.target ||
+          action.data?.entity_id ||
+          action.service_data?.entity_id)
+      )
+    ) {
+      out[key] = { action: "none" };
+      continue;
+    }
+    if (
+      service &&
+      targetSource === "independent" &&
+      !Object.values(action.target || {}).some((value) =>
+        Array.isArray(value) ? value.length : !!value,
+      ) &&
+      !action.data?.entity_id &&
+      !action.service_data?.entity_id
+    ) {
+      out[key] = { action: "none" };
+      continue;
+    }
+    out[key] = action;
   }
   return out;
 }
@@ -1716,24 +1760,22 @@ function buttonStyle(b, o, dark, state, sel, states = {}) {
     Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
   const theme = (k) =>
     dark ? (b["dark" + k[0].toUpperCase() + k.slice(1)] ?? b[k]) : b[k];
-  const icon = normalizeColor(
-    theme(state + "Color"),
-    normalizeColor(theme("iconColor"), dark ? "#eceff1" : "#283441"),
-  );
+  const icon =
+    b.doorEntity && states[b.doorEntity]?.state === "on"
+      ? "#d58d00"
+      : normalizeColor(
+          theme(state + "Color"),
+          normalizeColor(theme("iconColor"), dark ? "#eceff1" : "#283441"),
+        );
   const bg =
     o.transparentButtons === true
       ? "transparent"
-      : b.doorEntity && states[b.doorEntity]?.state === "on"
-        ? "#efc340"
-        : (b.show_background ?? o.buttonBackground)
-          ? hexRGBA(
-              normalizeColor(
-                theme("buttonColor"),
-                dark ? "#ffffff" : "#607d8b",
-              ),
-              clamp(theme("buttonOpacity"), 0, 1, 0.16),
-            )
-          : "transparent";
+      : (b.show_background ?? o.buttonBackground)
+        ? hexRGBA(
+            normalizeColor(theme("buttonColor"), dark ? "#ffffff" : "#607d8b"),
+            clamp(theme("buttonOpacity"), 0, 1, 0.16),
+          )
+        : "transparent";
   const weight = clamp(b.buttonWeight, 0.2, 8, 1),
     size = clamp(b.iconSize, 12, 64, o.iconSize),
     height = clamp(b.buttonHeight, 28, 100, o.buttonHeight);
@@ -2026,7 +2068,7 @@ const FIELD_GROUPS = {
 
 const buttonFields = [
   ["iconSize", "Icon size (px)", 23],
-  ["show_background", "Button background", true],
+  ["show_background", "Button background", false],
   ["buttonHeight", "Button height (px)", 40],
   ["buttonPadding", "Button padding (px)", 0],
   ["buttonRadius", "Button radius (px)", 50],
@@ -3164,11 +3206,17 @@ class FloatingNavSettings extends HTMLElement {
       if (
         findSettingsCards(verified).length !== 1 ||
         JSON.stringify(findSettingsCards(verified)[0]?.settings) !==
-          JSON.stringify(draft)
+          JSON.stringify(draft) ||
+        !sameConfig(
+          findSettingsCards(verified)[0]?.button_fill_recovery,
+          findSettingsCards(next)[0].button_fill_recovery,
+        )
       )
         throw Error("Save could not be verified; reload before retrying.");
       this.baseline = draft;
       this.config.settings = clone(draft);
+      this.config.button_fill_recovery =
+        findSettingsCards(verified)[0].button_fill_recovery;
       this._dirty = JSON.stringify(this.draft) !== JSON.stringify(draft);
       this._status = this._dirty
         ? "Saved previous changes; newer edits unsaved"
@@ -3191,6 +3239,7 @@ class FloatingNavSettings extends HTMLElement {
       this.draft = migrateSettings(this.baseline);
       this._conditionCache?.clear();
       this.config.settings = clone(this.baseline);
+      this.config.button_fill_recovery = cards[0].button_fill_recovery;
       this._dirty = false;
       this._status = "Reloaded saved settings";
       this.rememberSession();
@@ -3331,7 +3380,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 .popup button:is(:hover,[aria-selected=true],:focus){background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .popup small{display:block;color:var(--quiet)}
 .popup ha-icon{flex:none;--mdc-icon-size:20px}
-.preview-dock{position:sticky;top:var(--header-height,0px);z-index:5;background:var(--surface);padding:5px 0;max-height:43dvh;overflow:auto;border-bottom:1px solid var(--line)}
+.preview-dock{position:sticky;top:calc(var(--header-height,0px) + var(--panel-nav-height,0px));z-index:5;background:var(--surface);padding:5px 0;max-height:43dvh;overflow:auto;border-bottom:1px solid var(--line)}
 .preview-dock:empty{display:none}
 .preview-dock.pinned{position:fixed;top:auto;bottom:calc(8px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(94vw,860px);padding:8px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 20px #0004;z-index:20}
 .preview{display:flex;align-items:center;overflow:visible}
@@ -3360,11 +3409,18 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 @container(min-width:650px){.paired{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}.gestures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));column-gap:16px;align-items:start}.gestures>.block{border-top:0}.backup h3{flex:1}.field:has(input[type=range]){display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px 8px}.field:has(input[type=range])>:is(.heading,.scope,.muted){grid-column:1/-1}}
 @container(max-width:530px){.block{padding-inline:9px}.segments{gap:2px}.segments button{padding-inline:7px}.segments.main button,.segments.sub button{flex:1;white-space:normal;align-self:stretch}.transport{display:grid;grid-template-columns:repeat(4,1fr)}.transport button:nth-child(4){margin:0}.row{gap:6px}.bar-tools{gap:5px}.preview-dock>.bar-tools{flex-wrap:wrap}.colors{gap:4px}}
 @media(pointer:coarse){:host{--touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
-button{border-radius:9999px}
+button{border-radius:9999px;min-height:0;line-height:20px;padding-block:4px}
+.panel-navigation{position:sticky;top:var(--header-height,0px);z-index:30;background:var(--surface);padding-block:2px}
+.preset-bar,.quick{align-items:end}
+.preset-bar>.field,.quick>.field{margin-block-end:0}
+.preset-bar button,.quick>button{margin-block-end:3px}
+.field>input:not([type=checkbox]):not([type=range]),select,textarea{background:var(--secondary-background-color,var(--surface));border-radius:9px}
+.block .block{border-radius:9px;padding-block:3px}
+.related-actions{align-items:center}
+@media(pointer:coarse){button:not(.icon-action){min-height:36px}}
 .icon-action{width:var(--touch);height:var(--touch);min-width:var(--touch);max-width:none;min-height:var(--touch);padding:0;flex:0 0 var(--touch);display:inline-grid;place-items:center;border-radius:50%}.info.icon-action{width:28px;height:28px;min-width:28px;min-height:28px;flex:0 0 28px}@media(pointer:coarse){.info.icon-action{width:36px;height:36px;min-width:36px;min-height:36px;flex-basis:36px}}
 .transport .icon-action{flex:0 0 var(--touch)}
-.block .block{background:var(--nested);border-inline-start:1px solid var(--line);padding-inline:8px}
-.block .block .block{background:var(--nested-deep)}
+.block .block{background:color-mix(in srgb,var(--surface) calc(100% - var(--nest-depth,1) * 6%),var(--quiet));border-inline-start:1px solid var(--line);padding-inline:8px}
 .manual-positions .block{margin-block:4px}
 .preset-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .preset-bar>.field{flex:1 0 min(100%,220px);width:min(100%,220px)}
@@ -3380,7 +3436,7 @@ button{border-radius:9999px}
 .colors{grid-template-columns:minmax(0,1fr) auto}.colors .segments{grid-column:1/-1;grid-row:2;gap:0}.colors .segments button{flex:1;white-space:normal;padding-inline:3px}
 .colors.named ha-selector{grid-row:1}
 :is(ha-dialog,dialog) p{white-space:pre-line}:is(ha-dialog,dialog) input{width:100%}:is(ha-dialog,dialog) .row{justify-content:flex-end}
-.preview-dock:has(.transport){max-height:55dvh}.preview-dock .transport{justify-content:center;margin:0 auto}
+.preview-dock:has(.transport){max-height:42dvh}.preview-dock .transport{justify-content:center;margin:0 auto}
 @media(max-height:490px){.preview-dock:has(.transport){display:grid;grid-template-columns:1fr 1fr;align-items:center}.preview-dock .bar-tools{grid-column:1/-1}.preview-dock .transport{display:grid;grid-template-columns:repeat(4,1fr);gap:2px}}
 @container(max-width:530px){.preview-dock .transport{display:flex;flex-wrap:wrap;gap:2px}.segments.main button{padding-inline:3px}}
 `,
@@ -3389,7 +3445,8 @@ button{border-radius:9999px}
       head = el("div", card, undefined, "row");
     el("h2", head, "Floating Nav Bar");
     el("span", head, "v" + VERSION, "muted");
-    const tabs = el("nav", card, undefined, "segments main");
+    const navigation = el("div", card, undefined, "panel-navigation");
+    const tabs = el("nav", navigation, undefined, "segments main");
     tabs.setAttribute("aria-label", "Management center");
     const button = (p, t, fn, cls) => {
       const b = el("button", p, t, cls);
@@ -3399,8 +3456,12 @@ button{border-radius:9999px}
     };
     const inBars = ["bars", "lab", "appearance"].includes(this._tab);
     const switchTab = (id) => {
+      const snapshot = this.scrollSnapshot();
       this._tab = id;
       this.render();
+      const heading = this.shadowRoot.querySelector(".panel-navigation");
+      if (snapshot.length && heading?.getBoundingClientRect().top < 0)
+        heading.scrollIntoView({ block: "start" });
     };
     const nav = (parent, id, text, active) => {
       const b = button(
@@ -3416,7 +3477,7 @@ button{border-radius:9999px}
     nav(tabs, "buttons", "Button Library", this._tab === "buttons");
     nav(tabs, "advanced", "Backup & Restore", this._tab === "advanced");
     if (inBars) {
-      const sub = el("nav", card, undefined, "segments sub");
+      const sub = el("nav", navigation, undefined, "segments sub");
       sub.setAttribute("aria-label", "Nav Bars");
       for (const [key, label] of [
         ["bars", "Configure"],
@@ -3443,6 +3504,7 @@ button{border-radius:9999px}
       if (this._pinned) dock.classList.add("pinned");
     }
     const body = el("div", card);
+    const footer = el("div", null, undefined, "row related-actions");
     const row = (p) => el("div", p, undefined, "row");
 
     const ask = (
@@ -3505,6 +3567,7 @@ button{border-radius:9999px}
         input?.select();
       }
     };
+    const menus = [];
     const actionMenu = (parent, title) => {
       const trigger = button(parent, title, () => {
         if (!menu.hidden) closePopup(menu);
@@ -3520,6 +3583,23 @@ button{border-radius:9999px}
       const menu = el("div", parent, undefined, "popup");
       menu.hidden = true;
       menu.setAttribute("popover", "auto");
+      let direct;
+      menu.refresh = () => {
+        if (direct) {
+          menu.append(direct);
+          direct = null;
+        }
+        const available = [...menu.children].filter(
+          (control) => !control.disabled && !control.hidden,
+        );
+        trigger.hidden = available.length < 2;
+        if (available.length === 1) {
+          closePopup(menu);
+          direct = available[0];
+          trigger.after(direct);
+        }
+      };
+      menus.push(menu);
       return menu;
     };
     const changed = () => {
@@ -3537,6 +3617,9 @@ button{border-radius:9999px}
     const block = (p, title) => {
       const d = el("details", p, undefined, "block");
       const parent = p.closest?.("details[data-section-key]");
+      const depth = parent ? Number(parent.dataset.depth || 0) + 1 : 0;
+      d.dataset.depth = String(depth);
+      d.style.setProperty("--nest-depth", Math.min(depth, 12));
       const prefix = (parent?.dataset.sectionKey || "root") + "/" + title;
       const count = [...p.children].filter((n) =>
         n.dataset?.sectionKey?.startsWith(prefix + "#"),
@@ -3575,13 +3658,13 @@ button{border-radius:9999px}
       trigger.setAttribute("aria-label", "About " + title);
       return trigger;
     };
-    const native = (p, type, val, fn, title) => {
+    const native = (p, type, val, fn, title, definition = {}) => {
       if (!this._hass || !customElements.get("ha-selector")) return;
       try {
         const selector = el("ha-selector", p);
         Object.assign(selector, {
           hass: this._hass,
-          selector: { [type]: {} },
+          selector: { [type]: definition },
           label: undefined,
           value: val,
           required: false,
@@ -4379,14 +4462,14 @@ button{border-radius:9999px}
       );
       vis.insertBefore(policy.closest(".field"), condition);
       showCondition();
-      const actions = block(body, "Tap, hold & double-tap actions");
+      const actions = block(body, "Tap, double tap & hold actions");
       actions.open = library;
       const gestures = el("div", actions, undefined, "gestures");
       let routes;
       for (const [k, label] of [
         ["tap_action", "Tap"],
-        ["hold_action", "Hold"],
         ["double_tap_action", "Double tap"],
+        ["hold_action", "Hold"],
       ]) {
         let action = cur[k] || { action: "none" };
         const d = block(gestures, label);
@@ -4418,7 +4501,16 @@ button{border-radius:9999px}
             )
               next.dashboardId = action.dashboardId;
             else delete next.dashboardId;
-            const changed = next.action !== action.action;
+            const changed =
+              next.action !== action.action ||
+              (next.perform_action || next.service) !==
+                (action.perform_action || action.service);
+            if (
+              action.targetSource &&
+              ["perform-action", "call-service"].includes(next.action) &&
+              ["perform-action", "call-service"].includes(action.action)
+            )
+              next.targetSource = action.targetSource;
             save(next);
             if (changed) paint();
             else if (next.action === "navigate")
@@ -4427,6 +4519,7 @@ button{border-radius:9999px}
           label + " action",
         );
 
+        if (picker && cur.entity) picker.context = { entity_id: cur.entity };
         let select;
         if (!picker || !customElements.get("ha-selector-ui_action")) {
           const fallback = el("div", controls);
@@ -4478,7 +4571,10 @@ button{border-radius:9999px}
                 fallback,
                 "Action name",
                 action[key] || "",
-                (v) => save({ ...action, [key]: v }),
+                (v) => {
+                  save({ ...action, [key]: v });
+                  paint();
+                },
               );
               const list = el("datalist", controls);
               input.setAttribute("list", (list.id = newId()));
@@ -4489,6 +4585,93 @@ button{border-radius:9999px}
                   el("option", list).value = domain + "." + name;
             }
           }
+          if (["perform-action", "call-service"].includes(type)) {
+            const [domain, name] = (
+              action.perform_action ||
+              action.service ||
+              ""
+            ).split(".");
+            const service = this._hass?.services?.[domain]?.[name];
+            if (
+              service?.target ||
+              action.target ||
+              action.targetSource ||
+              action.perform_action === "homeassistant.toggle"
+            )
+              field(
+                controls,
+                "Action target",
+                action.targetSource || "independent",
+                (value) => {
+                  save({ ...action, targetSource: value });
+                  paint();
+                },
+                [
+                  ["independent", "Choose an independent target"],
+                  ["associated", "Use the button’s associated entity"],
+                ],
+                null,
+                true,
+              );
+            if (action.targetSource === "associated")
+              el(
+                "p",
+                controls,
+                cur.entity
+                  ? "Uses the associated entity when pressed. Ignore the target in the action editor above."
+                  : "Choose an associated entity in the Button Library to enable this action.",
+                "muted",
+              );
+            if (!picker || !customElements.get("ha-selector-ui_action")) {
+              if (service?.target && action.targetSource !== "associated")
+                native(
+                  controls,
+                  "target",
+                  action.target || {},
+                  (target) =>
+                    save({ ...action, target, targetSource: "independent" }),
+                  "Independent action target",
+                  service.target,
+                );
+              for (const [key, metadata] of Object.entries(
+                service?.fields || {},
+              )) {
+                const selector = Object.entries(metadata.selector || {})[0];
+                if (!selector) continue;
+                const dataKey =
+                  type === "call-service" ? "service_data" : "data";
+                native(
+                  controls,
+                  selector[0],
+                  (action.data || action.service_data || {})[key],
+                  (value) => {
+                    const data = {
+                      ...(action.data || action.service_data || {}),
+                    };
+                    if (value == null) delete data[key];
+                    else
+                      Object.defineProperty(data, key, {
+                        value,
+                        enumerable: true,
+                        configurable: true,
+                      });
+                    save({ ...action, [dataKey]: data });
+                  },
+                  metadata.name || key,
+                  selector[1],
+                );
+              }
+            }
+          }
+          if (type === "toggle")
+            button(controls, "Choose another target", () => {
+              save({
+                action: "perform-action",
+                perform_action: "homeassistant.toggle",
+                targetSource: "independent",
+              });
+              paint();
+            });
           if (type !== "navigate") return;
           const setPath = (path, id) => {
             const next = { ...action, navigation_path: path };
@@ -5545,6 +5728,7 @@ button{border-radius:9999px}
         sample.disabled = apply.disabled = !preset || !!missing.length;
         duplicatePreset.disabled = !preset;
         for (const action of editing) action.disabled = !custom();
+        presetMenu.refresh();
         summary.textContent = missing.length
           ? "Unavailable buttons · " + missing.join(", ")
           : preset && !custom()
@@ -6129,7 +6313,7 @@ button{border-radius:9999px}
           renderFields("Button defaults", [
             ["buttonWidth", "Button width (px, 0 = auto)", 0],
             ["showLabels", "Show labels"],
-            ["buttonBackground", "Fill button backgrounds", true],
+            ["buttonBackground", "Fill button backgrounds", false],
             ["transparentButtons", "Keep all buttons transparent", false],
             ...basicStyles.filter(([k]) => k !== "show_background"),
           ]);
@@ -6189,7 +6373,7 @@ button{border-radius:9999px}
         );
       }
       groupReset(
-        body,
+        footer,
         "Reset " + category + " settings",
         name +
           " · All screens. " +
@@ -6691,6 +6875,27 @@ button{border-radius:9999px}
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       });
+      if (this.config.button_fill_recovery)
+        button(
+          backup,
+          "Download settings before button background migration",
+          () => {
+            const settings = {
+              ...this.config.button_fill_recovery,
+              buttonFillMigration: 1,
+            };
+            const url = URL.createObjectURL(
+              new Blob([JSON.stringify(settings, null, 2)], {
+                type: "application/json",
+              }),
+            );
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "floating-nav-before-backgrounds.json";
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          },
+        );
       button(backup, "Copy configuration", async () => {
         try {
           await navigator.clipboard.writeText(
@@ -6704,7 +6909,7 @@ button{border-radius:9999px}
         this.status();
       });
     }
-    const footer = row(card);
+    card.append(footer);
     if (!this.editorMode) {
       this.saveBtn = button(
         footer,
@@ -6718,9 +6923,8 @@ button{border-radius:9999px}
           ),
         "primary",
       );
-      const saveMenu = actionMenu(footer, "More save actions");
-      promotion?.(saveMenu);
-      button(saveMenu, "Reload / discard", () =>
+      promotion?.(footer);
+      button(footer, "Reload / discard", () =>
         this._dirty
           ? ask(
               "Discard changes",
@@ -6743,6 +6947,10 @@ button{border-radius:9999px}
     const clearance = el("div", card);
     clearance.setAttribute("aria-hidden", "true");
     const resize = () => {
+      card.style.setProperty(
+        "--panel-nav-height",
+        navigation.getBoundingClientRect().height + "px",
+      );
       clearance.style.height =
         previewClearance(
           dock.getBoundingClientRect().height,
@@ -6752,6 +6960,7 @@ button{border-radius:9999px}
     if (typeof ResizeObserver !== "undefined") {
       this._previewObserver = new ResizeObserver(resize);
       this._previewObserver.observe(dock);
+      this._previewObserver.observe(navigation);
     }
     for (const n of tree.querySelectorAll(
       "textarea,input[type=file],select:not([aria-label])",
@@ -6792,6 +7001,7 @@ button{border-radius:9999px}
     }
     // Construct disconnected, then swap once. A partial tree temporarily shrinks the
     // dashboard and lets the browser clamp its scroll offset.
+    for (const menu of menus) menu.refresh();
     root.replaceChildren(tree);
     this.drawPreview();
     resize();
@@ -7111,6 +7321,11 @@ class FloatingNavSettingsEditor extends HTMLElement {
     this.panel = document.createElement("floating-nav-settings");
     this.panel.editorMode = true;
     this.panel.emitDraft = () => {
+      rememberButtonFillRecovery(
+        this.config,
+        this.config.settings,
+        this.panel.draft,
+      );
       this.config.settings = clone(this.panel.draft);
       this.dispatchEvent(
         new CustomEvent("config-changed", {

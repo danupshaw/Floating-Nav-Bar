@@ -16,12 +16,13 @@ fixture = """
   bars:{'true':{name:'Saved',buttons:['star','energy'],position:'top',distribution:'manual',
     buttonOverrides:{star:{anchorPercent:25,offsetX:4,offsetY:3}},height:80,borderTop:4,radiusTL:13,
     screens:{mobile:{visible:true}}},second:{name:'Secondary',position:'bottom',buttons:['settings']}}};
- window.dashboard=()=>({views:[{path:'one',title:'One',cards:[{type:'custom:floating-nav-settings',settings:structuredClone(data)}]}]});
+ window.fillRecovery=JSON.parse(localStorage.getItem('fillRecovery')||'null');
+ window.dashboard=()=>({views:[{path:'one',title:'One',cards:[{type:'custom:floating-nav-settings',settings:structuredClone(data),...(fillRecovery?{button_fill_recovery:structuredClone(fillRecovery)}:{})}]}]});
  window.h={states:{'sensor.after':{state:'on'},'sensor.before':{state:'off'}},config:{},themes:{darkMode:false},language:'en',locale:{language:'en'},localize:x=>x,connection:{},panels:{test:{component_name:'lovelace'},demo:{title:'Demo'},private:{require_admin:true}},callWS:async({type,url_path,config})=>{
  if(type==='config/entity_registry/list')return [{id:'stable',entity_id:'sensor.after'},{id:'other',entity_id:'sensor.before'}];
  if(type==='lovelace/dashboards/list')return [{id:'durable',url_path:'test',title:'Test'}];
  if(url_path!=='test')throw Error('Invalid dashboard');
- if(type==='lovelace/config/save'){window.data=config.views[0].cards[0].settings;localStorage.saved=JSON.stringify(data)}
+ if(type==='lovelace/config/save'){window.data=config.views[0].cards[0].settings;window.fillRecovery=config.views[0].cards[0].button_fill_recovery||null;localStorage.fillRecovery=JSON.stringify(fillRecovery);localStorage.saved=JSON.stringify(data)}
  return dashboard()}};
  window.loadCardHelpers=async()=>({createCardElement:c=>{let x=document.createElement('bubble-card');x.setConfig(c);return x}});
  window.add=c=>{const a=document.createElement('floating-nav-bar');a.setConfig(c);a.hass=h;document.body.append(a);return a};
@@ -155,7 +156,7 @@ with sync_playwright() as p:
     m._button='star';tab('buttons')}""")
     assert ev("""()=>{const i=fieldBy('Entity ID'),label=i.closest('.field').querySelector('label'),help=label.nextElementSibling;
      return box(help).left-box(label).right<9&&q('.gestures summary .info').getAttribute('aria-label')==='About Tap action'&&!fieldBy('Active color').disabled&&!btn('Customize for this button')}""")
-    for index,gesture in enumerate(['tap_action','hold_action','double_tap_action']):
+    for index,gesture in enumerate(['tap_action','double_tap_action','hold_action']):
         search=t.locator('input[aria-label="Search destinations"]').nth(index)
         search.evaluate("n=>n.scrollIntoView({block:'center'})",timeout=2000)
         before=ev("box(m).height")
@@ -465,20 +466,54 @@ with sync_playwright() as p:
               return ok?true:report;
             }""",dark)
             assert check is True,(width,dark,check)
-    # Existing starter fills are masked only on the matching original bars.
+    # Existing fills are migrated once, then explicit customizations survive.
     assert ev("""()=>{
       const old=originalStarter();
       old.buttons.lights.show_background=true;
       const starter=resolve(old,{bar_id:'top'},390);
       if(starter.items.find(b=>b.key==='lights').show_background)return false;
       old.bars={top:{...old.profiles.top},custom:{name:'Custom',buttons:['lights']}};
-      if(!resolve(old,{bar_id:'custom'},390).items[0].show_background)return false;
+      if(resolve(old,{bar_id:'custom'},390).items[0].show_background)return false; old.buttonFillMigration=1;
       old.bars.top.buttonOverrides={lights:{show_background:true}};
       if(!resolve(old,{bar_id:'top'},390).items.find(b=>b.key==='lights').show_background)return false;
       old.bars.top.transparentButtons=true;
       const options=resolve(old,{bar_id:'top'},390);
       const button=options.items.find(b=>b.key==='lights');
       return [false,true].every(dark=>['inactive','active','unavailable'].every(state=>buttonStyle(button,options,dark,state,'.test').includes('background:transparent!important')));
+    }""")
+    load()
+    t.set_viewport_size({"width":390,"height":844})
+    t.get_by_role("button",name="Pin floating preview",exact=True).click()
+    ev("scrollTo(0,document.documentElement.scrollHeight)")
+    for panel in ["Button Library","Backup & Restore","Nav Bars","Appearance","Motion Lab",
+                  "Button Library","Nav Bars","Configure"]:
+        t.get_by_role("button",name=panel,exact=True).click(timeout=3000)
+    assert ev("m._tab==='bars'&&m._pinned&&m.preview.isConnected")
+    assert ev("""async()=>{
+      h.services={light:{turn_on:{target:{entity:[{domain:'light'}]},fields:{brightness_pct:{name:'Brightness',selector:{number:{min:0,max:100}}},rgb_color:{name:'Color',selector:{color_rgb:{}}}}}}};
+      customElements.define('ha-selector',class extends HTMLElement{});
+      tab('buttons');m._button='star';m.render();
+      const gestures=[...m.shadowRoot.querySelectorAll('.gestures>details')];
+      if(gestures.map(n=>n.querySelector('summary').firstChild.textContent.trim()).join(',')!=='Tap,Double tap,Hold')return false;
+      const tap=gestures[0];
+      const picker=tap.querySelector('ha-selector[aria-label="Tap action"]');
+      const change=(el,value)=>el.dispatchEvent(new CustomEvent('value-changed',{detail:{value}}));
+      change(picker,{action:'perform-action',perform_action:'light.turn_on',target:{entity_id:'light.example'}});
+      const target=tap.querySelector('ha-selector[aria-label="Independent action target"]');
+      const brightness=tap.querySelector('ha-selector[aria-label="Brightness"]');
+      if(!target||!brightness)return false;
+      change(target,{device_id:'sample-device'});
+      change(brightness,65);
+      const bound=()=>safeButton(m.draft.buttons.star,h.states,resolve(),0).tap_action;
+      if(bound().target.device_id!=='sample-device'||bound().data.brightness_pct!==65)return false;
+      const mode=tap.querySelector('select[aria-label="Action target"]');
+      mode.value='associated';mode.onchange();
+      if(bound().target.entity_id!=='sensor.before')return false;
+      const other=m.draft.buttons.star.double_tap_action;
+      if(other?.target?.device_id)return false;
+      m.draft.buttons.star.show_background=true;
+      await m.save();await m.reload();
+      return m.draft.buttons.star.show_background&&m.draft.buttons.star.tap_action.targetSource==='associated'&&m.draft.buttons.star.tap_action.data.brightness_pct===65;
     }""")
     assert not errors,errors
     print("Browser checks passed")

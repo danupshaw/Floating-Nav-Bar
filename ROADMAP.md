@@ -1,5 +1,9 @@
 # Roadmap
 
+## 0.4.1 — Navigation, actions and transparent buttons
+
+Verify the native Home Assistant action editor and device capability filtering on a live test installation, plus Companion App foreground resume.
+
 ## 0.4.0 — Preset Library and editor reliability
 
 Continue live verification of native selectors, dashboard installations, encrypted recovery, and physical iOS foreground resume.

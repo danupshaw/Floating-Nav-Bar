@@ -61,3 +61,9 @@ Security verification runs the external Semgrep JavaScript rules against the dis
 Release checks used 119 resolver assertions and the Chromium workflow against the v0.3.1 configuration fixture. The added browser coverage verifies preset confirmation, category isolation, save/reload and restoration, independent placement references, repeat cancellation, and manual anchors in the preview and mounted Bubble Card. Rendered layout checks cover 320, 820 and 1280 pixel widths in light and dark, alongside the previous landscape and pinned-control cases.
 
 Semgrep 1.145.0 ran 67 external JavaScript rules with no findings or parser errors. The Express server-only SSRF rule was excluded because the distributed resource runs in the browser. The JavaScript rule pack used SHA-256 `745b13761f38588a36695be1da76b251369d4f6f61c22122a21e4386eae46b90`.
+
+## 0.4.1 validation
+
+Reviewed shared standards v1.6.0 at `ac0b15d1a8a7c7b00df5b00d4ad7415c7c13938f`. Upgraded a populated v0.4.0 fixture from `92fad49e562bc0bf281c00ff43774ee4fc7ab8ba`. The button-fill migration marker is independent of the storage schema. The before-image is written with the settings card and verified on readback. Dashboard installation and recovery use their existing transaction paths.
+
+The Chromium suite exercises real pointer navigation across all panels, pinned previews, rendered light and dark layouts, service metadata selector events, resolution of an associated entity and independent target serialization. It uses real Bubble Card 3.4.3 with simulated Home Assistant data and selectors. The 133 resolver assertions include migration idempotence and action payload checks. Semgrep ran 67 applicable JavaScript rules with zero findings. Native Home Assistant picker rendering, device execution and Companion App acceptance were not exercised.

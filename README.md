@@ -1,8 +1,8 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.4.0**
+**Navigation Management Center · v0.4.1**
 
-v0.4.0 — Save and reuse Configure, Appearance and Motion Lab presets. Choose from four Original Collection appearances, position buttons directly in Button spacing, and stop repeating motion previews with one control.
+v0.4.1 — Keep panel navigation accessible while editing, set action targets and parameters visually, and start with transparent button backgrounds.
 
 [Release notes](RELEASE_NOTES.md) · [Validation](DEVELOPMENT.md) · [Changelog](CHANGELOG.md)
 
@@ -105,9 +105,11 @@ To promote a design, choose the bar and panel, select one screen or All screens,
 - Zero height follows button size. Allow space for buttons, padding and borders when setting an explicit height. Reserve dashboard space separately for floating bars. Use independent edges for a top-only border. Blur is easiest to see over detailed content with a translucent background.
 - Automatic spacing uses the selected distribution. Relative width allocates flexible space by weight. Manual percentage positions are editable directly in **Button spacing**. **Button Order** manages membership and sequence. The 0% and 100% positions account for the button width. Check intermediate positions for overlap. Adjust spacing and offsets carefully and check for overlapping targets at the narrowest width.
 
+Button backgrounds start transparent. On upgrade, the settings editor and installed bars use transparent button fills. The first verified save retains a pre-migration snapshot in the settings card. Backup & Restore can export that snapshot with the old fills intact. Bar container backgrounds are unchanged. Explicit per-card YAML overrides remain under the dashboard owner’s control.
+
 ## Buttons and previews
 
-Use the icon and entity pickers, RGB picker or hex entry, and individual tap, hold and double-tap action editors. Search destinations by name or path under dashboards, views and panels. The list reflects the current account. A discovered dashboard ID can follow a changed URL when Home Assistant retains the ID. Hand-entered paths and changed view slugs may need manual correction. Advanced JSON is optional.
+Use the icon and entity pickers, RGB picker or hex entry, and individual Tap, Double tap and Hold action editors. Use Perform action to choose a service and configure the target and parameters the Home Assistant editor exposes. **Use the button’s associated entity** follows its saved binding. **Choose an independent target** uses the action’s own target. An unresolved associated target leaves the action disabled. Older clients can use the available Home Assistant field selectors or Advanced action JSON. Search destinations by name or path under dashboards, views and panels. The list reflects the current account. A discovered dashboard ID can follow a changed URL when Home Assistant retains the ID. Hand-entered paths and changed view slugs may need manual correction. Advanced JSON is optional.
 
 New entity selections bind to registry IDs. Missing bindings disable dependent controls. Reselect legacy unbound entities to establish identity. Conditional visibility controls display only. Highlight button when controls the active color and optional rotation. Pick a monitored entity and its required state. Unknown, unavailable and missing readings hide the shortcut.
 

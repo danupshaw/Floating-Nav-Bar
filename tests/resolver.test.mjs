@@ -456,3 +456,73 @@ assert.ok(
   placementCSS({ anchorPercent: 0 }, true).includes("--fnb-half-button"),
 );
 assert.ok(placementCSS({ anchorPercent: 100 }, true).includes("100% - var"));
+
+const legacyFills = {
+  appearance: { buttonBackground: true },
+  buttons: {
+    x: {
+      show_background: true,
+      state_background: true,
+      icon: "mdi:star",
+      tap_action: { action: "toggle" },
+    },
+  },
+  bars: { top: { buttons: ["x"] } },
+};
+const migratedFills = migrateSettings(legacyFills);
+assert.equal(migratedFills.appearance.buttonBackground, false);
+assert.equal(migratedFills.buttons.x.show_background, false);
+assert.equal(migratedFills.buttons.x.icon, "mdi:star");
+assert.equal(migratedFills.buttons.x.tap_action.action, "toggle");
+assert.equal(legacyFills.buttons.x.show_background, true);
+migratedFills.buttons.x.show_background = true;
+assert.equal(migrateSettings(migratedFills).buttons.x.show_background, true);
+const preMigrationDashboard = {
+  views: [
+    {
+      cards: [{ type: "custom:floating-nav-settings", settings: legacyFills }],
+    },
+  ],
+};
+const migratedDashboard = applySettingsSave(
+  preMigrationDashboard,
+  legacyFills,
+  migratedFills,
+);
+assert.equal(
+  migratedDashboard.views[0].cards[0].button_fill_recovery.buttons.x
+    .show_background,
+  true,
+);
+
+const gestureButton = {
+  entity: "light.display",
+  tap_action: {
+    action: "perform-action",
+    perform_action: "light.turn_on",
+    targetSource: "associated",
+    data: { brightness_pct: 40 },
+  },
+  double_tap_action: {
+    action: "perform-action",
+    perform_action: "light.turn_on",
+    targetSource: "independent",
+    target: { area_id: "test" },
+    data: { transition: 2 },
+  },
+  hold_action: { action: "toggle" },
+};
+const activeDisplay = safeButton(
+  gestureButton,
+  { "light.display": { state: "on" } },
+  resolve(),
+  0,
+);
+assert.equal(activeDisplay.tap_action.target.entity_id, "light.display");
+assert.equal(activeDisplay.tap_action.data.brightness_pct, 40);
+assert.equal(activeDisplay.tap_action.targetSource, undefined);
+const missingDisplay = safeButton(gestureButton, {}, resolve(), 0);
+assert.equal(missingDisplay.tap_action.action, "none");
+assert.equal(missingDisplay.double_tap_action.target.area_id, "test");
+assert.equal(missingDisplay.double_tap_action.data.transition, 2);
+assert.equal(missingDisplay.hold_action.action, "none");
