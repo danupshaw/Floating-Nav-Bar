@@ -1,0 +1,28 @@
+name: Publish Floating Nav Bar v0.5.1
+on:
+  push:
+    branches: ['publish/v0.5.1']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'danupshaw/Floating-Nav-Bar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Publish only the tested release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: 07f52e596c83489cf48f4f92e6ad8aa05bc813db
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/contents/floating-nav-bar.js?ref=$TARGET" -H "Accept: application/vnd.github.raw+json" > floating-nav-bar.js
+          echo "f040a5ac2f038a1c0ed18b45b579e5abc6a4e589e1f98447e2e953ffd5acacf5  floating-nav-bar.js" | sha256sum --check
+          gh api "repos/$GH_REPO/contents/RELEASE_NOTES.md?ref=$TARGET" -H "Accept: application/vnd.github.raw+json" > notes.md
+          gh release create v0.5.1 floating-nav-bar.js --target "$TARGET" --latest --title 'Floating Nav Bar v0.5.1' --notes-file notes.md
+          test "$(gh api repos/$GH_REPO/git/ref/tags/v0.5.1 --jq .object.sha)" = "$TARGET"
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = "v0.5.1"
+          gh release download v0.5.1 --pattern floating-nav-bar.js --dir verify
+          cmp floating-nav-bar.js verify/floating-nav-bar.js
