@@ -1,10 +1,10 @@
-v0.5.0 — Install with automatic verified backups, keep recovery copies until you delete them, and continue editing after returning to the app. This update also adds a shared color picker and improves pinned previews, motion comparisons and action targeting.
+v0.5.1 — Keep live draft previews at the top while scrolling, preserve editing context across application resume, play complete motion cycles, and choose existing or custom navigation destinations explicitly.
 
-Dashboard writes require a secure Home Assistant connection. To bring forward backups from an earlier release, import them in Backup & Restore using the original recovery passphrase.
+- Configure, Appearance, Motion Lab and Button Library automatically keep the preview visible when you scroll past it. The old bottom pin is removed.
+- Draft controls and the preview remain synchronized through reattachment and configuration refresh. The editor preserves scroll position, sections, selections and unsaved settings.
+- Active-state icons demonstrate spinning without installation.
+- Motion Lab's Play animation control demonstrates hide, hidden delay and return using the current draft timing, movement and opacity. Animation comparison remains available.
+- Select a discovered navigation destination or choose Custom navigation path. Unavailable saved paths are preserved.
+- Existing color picker, action target controls and verified dashboard backup safeguards are retained.
 
-- Install a saved bar on selected dashboard views and review the result with direct open and restore actions.
-- Dashboard backups belong to the signed-in Home Assistant account. New backups require no app passphrase. Import earlier backups with the existing recovery passphrase.
-- Keep backups until you explicitly delete them. Review and delete one, several, or all eligible copies. Pending and protected copies remain available.
-- Preserve editor context as the app resumes. Pin the bar or button preview independently of navigation. Motion Lab keeps its transport with the preview.
-- Use compact controls, searchable button selection, synchronized hex, spectrum and named color selection, and visibly different animation patterns.
-- Choose the button’s default entity or independent targets when the action needs a target. Remove one target without discarding the others or changing action parameters.
+Native Home Assistant Companion App testing and Marketplace installation remain separate verification steps.

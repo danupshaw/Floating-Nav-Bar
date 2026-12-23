@@ -1,5 +1,5 @@
-/* Floating Nav Bar 0.4.1 — Navigation Management Center */
-const VERSION = "0.5.0";
+/* Floating Nav Bar 0.5.1 — Navigation Management Center */
+const VERSION = "0.5.1";
 const DEFAULTS = {
   appearance: {
     width: 510,
@@ -502,9 +502,6 @@ function mergePresetSettings(current, incoming) {
         });
   }
   return result;
-}
-function previewClearance(height, pinned) {
-  return pinned ? Math.max(0, Math.ceil(Number(height) || 0)) + 32 : 0;
 }
 function newId() {
   return (
@@ -1874,7 +1871,7 @@ function buttonStyle(b, o, dark, state, sel, states = {}) {
  padding:0 ${clamp(b.buttonPadding, 0, 30, o.buttonPadding)}px!important;
  background:${bg}!important;color:${icon}!important;opacity:${state === "unavailable" ? 0.5 : 1}!important;
  border:${clamp(b.outlineWidth, 0, 12, 0)}px solid ${normalizeColor(theme("outlineColor"), icon)}!important;border-radius:${clamp(b.buttonRadius, 0, 100, 50)}px!important}
- ${sel} ha-icon{color:${icon}!important;--mdc-icon-size:${size}px!important;width:${size}px!important;height:${size}px!important;${state === "active" && b.spinWhenActive ? "animation:fnb-spin 3s linear infinite;" : ""}}`;
+ ${sel} ha-icon{display:inline-flex!important;color:${icon}!important;--mdc-icon-size:${size}px!important;width:${size}px!important;height:${size}px!important;${state === "active" && b.spinWhenActive ? "animation:fnb-spin 3s linear infinite;" : ""}}`;
 }
 
 class FloatingNavBar extends HTMLElement {
@@ -2960,6 +2957,33 @@ function destinationMenu(input, load, select) {
     });
 }
 
+// The dashboard may scroll in the document or in HA's shadow/slot hierarchy.
+// Include clipping ancestors for positioning, but store only real scroll owners.
+function editorAncestors(node) {
+  const result = [];
+  for (let layer = node; layer; layer = layer.assignedSlot || layer.parentNode || layer.host)
+    if (layer instanceof HTMLElement) result.push(layer);
+  return result;
+}
+function editorScrollOwners(node) {
+  const doc = node.ownerDocument.scrollingElement;
+  return [...new Set([doc, ...editorAncestors(node).filter((layer) =>
+    /auto|scroll|overlay/.test(getComputedStyle(layer).overflowY) ||
+    layer.scrollTop > 0
+  )])].filter(Boolean);
+}
+function editorScrollKeys(node) {
+  const counts = new Map();
+  return editorScrollOwners(node).map((layer) => {
+    const base = layer === node.ownerDocument.scrollingElement
+      ? "document"
+      : layer.localName + (layer.id ? "#" + layer.id : "");
+    const count = counts.get(base) || 0;
+    counts.set(base, count + 1);
+    return [layer, base + ":" + count];
+  });
+}
+
 const editorContext = [
   "_tab",
   "_barPage",
@@ -2969,7 +2993,6 @@ const editorContext = [
   "_screen",
   "_previewScreen",
   "_theme",
-  "_pinned",
   "_labPosition",
 ];
 
@@ -2981,29 +3004,52 @@ class FloatingNavSettings extends HTMLElement {
     this._status = "";
   }
   setConfig(c) {
-    this.config = clone(c);
-    if (!this._dirty) {
-      if (
-        this.draft &&
-        JSON.stringify(this.baseline) === JSON.stringify(c.settings || {})
-      )
-        return;
-      this.baseline = clone(c.settings || {});
+    const candidate = clone(c);
+    const revision = this._configRevision = Symbol();
+    // Echoed configuration must not replace the editor's authoritative draft,
+    // including while an asynchronous save or registry binding is in progress.
+    if (this._dirty || this._saving || this._binding) return;
+    if (this.draft && sameConfig(this.baseline, candidate.settings || {})) {
+      this.config = candidate;
+      return;
+    }
+    const apply = () => {
+      this.config = candidate;
+      this.baseline = clone(candidate.settings || {});
       this.draft = migrateSettings(this.baseline);
       this._conditionCache?.clear();
       this.render();
+    };
+    if (!this.draft || !this._hass || !this.isConnected || this.editorMode) {
+      apply();
+      return;
     }
+    // HA may replay an older settings card after a connection change. Verify
+    // differing clean snapshots against the dashboard before replacing nodes.
+    // Unchanged echoes are cheap and never cause network calls or a rebuild.
+    const baseline = this.baseline, account = this._editorAccount, path = this.path;
+    this._hass.callWS(dashboardRequest(path)).then((dashboard) => {
+      if (!this.isConnected || this._configRevision !== revision ||
+          this._dirty || this._saving || this._binding || this.baseline !== baseline ||
+          account !== this._editorAccount || path !== this.path) return;
+      const cards = findSettingsCards(dashboard);
+      if (cards.length !== 1 || !sameConfig(cards[0].settings || {}, candidate.settings || {})) return;
+      apply();
+    }).catch(() => { /* retain the current draft if the refresh cannot be verified */ });
   }
+
   set hass(h) {
     const first = !this._hass;
     const accountChanged =
       !!this._editorAccount && this._editorAccount !== h.user?.id;
     this._editorAccount = h.user?.id;
+    const previousHass = this._hass;
     this._hass = h;
     if (accountChanged && this.config) {
       for (const field of editorContext) delete this[field];
       this._tab = "bars";
       this._positions = this._restorePositions = null;
+      this._suspended = false;
       this._renderedScope = undefined;
       this._sectionStates = new Map();
       this._conditionCache?.clear();
@@ -3016,11 +3062,11 @@ class FloatingNavSettings extends HTMLElement {
     else {
       for (const picker of this.shadowRoot.querySelectorAll("ha-selector"))
         picker.hass = h;
-      if (
-        this._dark !== h.themes?.darkMode &&
-        this._theme !== "light" &&
-        this._theme !== "dark"
-      )
+      // Refresh the preview from the current draft, not a captured HA object.
+      // Signature comparison avoids disturbing playback on unrelated state updates.
+      if (previousHass?.connection !== h.connection ||
+          previousHass?.themes?.darkMode !== h.themes?.darkMode ||
+          this._previewEntities?.some((id) => previousHass?.states?.[id]?.state !== h.states?.[id]?.state))
         this.drawPreview();
       this.status();
     }
@@ -3030,7 +3076,7 @@ class FloatingNavSettings extends HTMLElement {
   connectedCallback() {
     this.fitSection();
     this._suspend = () => {
-      this.rememberSession();
+      if (!this._suspended) this.rememberSession();
       this.stopLab();
       for (const popup of this.shadowRoot.querySelectorAll(
         ".popup:not([hidden])",
@@ -3043,15 +3089,26 @@ class FloatingNavSettings extends HTMLElement {
         this._suspend();
       } else if (this._suspended) {
         this._suspended = false;
-        this.drawPreview();
+        this.drawPreview(true);
+        this._updateDock?.();
       }
     };
     window.addEventListener("pagehide", this._suspend);
     window.addEventListener("pageshow", this._foreground);
     document.addEventListener("visibilitychange", this._foreground);
+    // A reused element already owns its controls and draft. Never rebuild it
+    // merely because Home Assistant removed and reattached the card.
     if (this.config) {
-      if (this._positions) this._restorePositions = this._positions;
-      this.render();
+      this._suspended = false;
+      if (!this.shadowRoot.querySelector("ha-card")) this.render();
+      else {
+        // Restore only at attachment, never in a delayed foreground callback.
+        if (this._positions && !this._restorePositions)
+          this._restorePositions = this._positions;
+        this.restoreSessionScroll();
+        this.drawPreview(true);
+        this.bindPreviewDock();
+      }
     }
     if (!customElements.get("ha-selector") && !this._loadingSelectors) {
       this._loadingSelectors = true;
@@ -3063,12 +3120,8 @@ class FloatingNavSettings extends HTMLElement {
             helpers?.createCardElement({ type: "button", name: "Preview" })
               ?.constructor;
           await editor?.getConfigElement?.();
-          if (
-            this.isConnected &&
-            customElements.get("ha-selector") &&
-            !this.shadowRoot.querySelector("ha-selector")
-          )
-            this.render();
+          // Avoid replacing an active editing tree on a late module load.
+          // Native selectors are used on the next intentional panel render.
         })
         .catch(() => {
           this._loadingSelectors = false;
@@ -3116,7 +3169,6 @@ class FloatingNavSettings extends HTMLElement {
     }
   }
   disconnectedCallback() {
-    this.rememberSession();
     window.removeEventListener("pagehide", this._suspend);
     window.removeEventListener("pageshow", this._foreground);
     document.removeEventListener("visibilitychange", this._foreground);
@@ -3128,8 +3180,7 @@ class FloatingNavSettings extends HTMLElement {
     this._sectionCleanup?.();
     this._sectionCleanup = null;
     this.stopLab();
-    this._previewObserver?.disconnect();
-    this._previewObserver = null;
+    this.unbindPreviewDock();
   }
   sessionKey() {
     if (this.editorMode || !this._hass?.user?.id || !this.baseline) return null;
@@ -3137,7 +3188,7 @@ class FloatingNavSettings extends HTMLElement {
   }
   rememberSession() {
     const key = this.sessionKey();
-    if (!key || !this.draft || this._binding) return;
+    if (!key || !this.draft || !this.isConnected || this._suspended) return;
     const sections = new Map(this._sectionStates);
     sections.set(
       this._renderedScope,
@@ -3147,10 +3198,7 @@ class FloatingNavSettings extends HTMLElement {
         ),
       ),
     );
-    const positions = [];
-    for (let n = this.parentNode; n; n = n.parentNode || n.host)
-      if (n instanceof HTMLElement) positions.push(n.scrollTop);
-    if (positions.length) this._positions = positions;
+    this._positions = editorScrollKeys(this).map(([layer, key]) => [key, layer.scrollTop]);
     const ui = {};
     for (const prop of editorContext) ui[prop] = this[prop];
     try {
@@ -3173,7 +3221,7 @@ class FloatingNavSettings extends HTMLElement {
     try {
       const state = JSON.parse(sessionStorage.getItem(key));
       if (!state) return;
-      if (state.draft) {
+      if (state.draft && !this._dirty) {
         this.draft = migrateSettings(state.draft);
         this._dirty = true;
         this._status = sameConfig(state.baseline, this.baseline)
@@ -3181,12 +3229,16 @@ class FloatingNavSettings extends HTMLElement {
           : "Saved settings changed. Export the recovered draft before reloading.";
         this.baseline = state.baseline;
       }
-      for (const prop of editorContext) this[prop] = state.ui[prop];
+      for (const prop of editorContext)
+        if (Object.hasOwn(state.ui || {}, prop)) this[prop] = state.ui[prop];
       this._sectionStates = new Map(
         state.sections.map(([k, v]) => [k, new Map(v)]),
       );
       this._renderedScope = undefined;
-      this._restorePositions = state.positions;
+      // Ignore obsolete v0.5.0 positional arrays: indices no longer identify
+      // the same scroll container following HA layout reconstruction.
+      this._restorePositions = Array.isArray(state.positions) &&
+        state.positions.every((p) => Array.isArray(p)) ? state.positions : null;
     } catch {}
   }
   get path() {
@@ -3221,6 +3273,8 @@ class FloatingNavSettings extends HTMLElement {
     this._status = "Unsaved changes";
     this.status();
     if (this.editorMode) this.emitDraft?.();
+    this.drawPreview();
+    this.rememberSession();
   }
   status() {
     if (this.promotionButton)
@@ -3296,8 +3350,13 @@ class FloatingNavSettings extends HTMLElement {
     }
   }
   async reload() {
+    const before = this.draft, version = JSON.stringify(before),
+      account = this._editorAccount, path = this.path;
     try {
-      const d = await this._hass.callWS(dashboardRequest(this.path));
+      const d = await this._hass.callWS(dashboardRequest(path));
+      if (this.draft !== before || JSON.stringify(this.draft) !== version ||
+          account !== this._editorAccount || path !== this.path)
+        throw Error("Newer edits preserved; reload again to discard them.");
       const cards = findSettingsCards(d);
       if (cards.length !== 1) throw Error("Expected exactly one settings card");
       this.baseline = clone(cards[0].settings || {});
@@ -3315,12 +3374,7 @@ class FloatingNavSettings extends HTMLElement {
     }
   }
   scrollSnapshot() {
-    const containers = new Set([this.ownerDocument.scrollingElement]);
-    for (let node = this.parentNode; node; node = node.parentNode || node.host)
-      if (node instanceof HTMLElement) containers.add(node);
-    return [...containers]
-      .filter((node) => node?.scrollTop)
-      .map((node) => [node, node.scrollTop]);
+    return editorScrollOwners(this).map((node) => [node, node.scrollTop]);
   }
   restoreScroll(snapshot) {
     for (const [node, top] of snapshot)
@@ -3344,8 +3398,8 @@ class FloatingNavSettings extends HTMLElement {
       ].indexOf(focused);
 
     const root = this.shadowRoot;
-    this._previewObserver?.disconnect();
-    this._previewObserver = null;
+    const generation = this._renderGeneration = Symbol();
+    this.unbindPreviewDock();
     this._selected = Object.hasOwn(this.draft.bars, this._selected)
       ? this._selected
       : Object.keys(this.draft.bars)[0];
@@ -3386,7 +3440,7 @@ class FloatingNavSettings extends HTMLElement {
     el(
       "style",
       tree,
-      `:host{display:block;min-width:0;overflow-anchor:none;--line:var(--divider-color,#8884);--accent:var(--primary-color,#1376a5);--surface:var(--card-background-color,#fff);--quiet:var(--secondary-text-color,#687681);--nested:color-mix(in srgb,var(--surface) 94%,var(--quiet));--nested-deep:color-mix(in srgb,var(--surface) 89%,var(--quiet));--touch:36px}
+      `:host{display:block;min-width:0;overflow-anchor:none;--line:var(--divider-color,#8884);--accent:var(--primary-color,#1376a5);--surface:var(--card-background-color,#fff);--quiet:var(--secondary-text-color,#687681);--nested:color-mix(in srgb,var(--surface) 94%,var(--quiet));--nested-deep:color-mix(in srgb,var(--surface) 89%,var(--quiet));--touch:36px;--icon-touch:32px}
 *{box-sizing:border-box;min-width:0}
 ha-card{display:block;container-type:inline-size;overflow:visible;padding:clamp(10px,2vw,22px);line-height:1.38;background:var(--surface);color:var(--primary-text-color,#202428)}
 h2,h3,p{margin:0}h2{font-size:21px}h3{font-size:17px}
@@ -3451,7 +3505,9 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 .popup ha-icon{flex:none;--mdc-icon-size:20px}
 .preview-dock{background:var(--surface);padding:4px 0;border-bottom:1px solid var(--line)}
 .preview-dock:empty{display:none}
-.preview-dock.pinned{position:fixed;bottom:calc(8px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);width:min(94vw,860px);max-height:min(40dvh,calc(100dvh - var(--header-height,56px) - 20px - env(safe-area-inset-bottom,0px)));overflow:auto;overscroll-behavior:contain;padding:4px;border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 20px #0004;z-index:20}
+.preview-dock{position:relative;z-index:5;translate:0 var(--preview-shift,0px);max-height:var(--preview-limit,45dvh);overflow:auto;overscroll-behavior:contain}
+.preview-dock[data-stuck]{box-shadow:0 4px 10px #0002}
+ha-card :is(input,select,button,summary,textarea,ha-selector){scroll-margin-top:var(--preview-clearance,0px)}
 .preview{display:flex;align-items:center;overflow:visible}
 .preview-item{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:4px;overflow:hidden;font-size:11px}
 .sample{display:flex;justify-content:space-evenly;gap:6px;padding:4px 2px}.sample>div{display:grid;justify-items:center;gap:5px;font-size:12px}
@@ -3470,7 +3526,7 @@ dialog{max-width:min(90vw,390px);color:var(--primary-text-color);background:var(
 .backup{border-top:1px solid var(--line);padding:12px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.backup h3{flex-basis:100%}
 @container(min-width:650px){.paired{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}.gestures{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));column-gap:16px;align-items:start}.gestures>.block{border-top:0}.backup h3{flex:1}.field:has(input[type=range]){display:grid;grid-template-columns:minmax(0,1fr) 76px;gap:4px 8px}.field:has(input[type=range])>:is(.heading,.scope,.muted){grid-column:1/-1}}
 @container(max-width:530px){.block{padding-inline:9px}.segments{gap:2px}.segments button{padding-inline:7px}.segments.main button,.segments.sub button{flex:1;white-space:normal;align-self:stretch}.transport{display:grid;grid-template-columns:repeat(4,1fr)}.transport button:nth-child(4){margin:0}.row{gap:6px}.bar-tools{gap:5px}.preview-dock>.bar-tools{flex-wrap:wrap}.colors{gap:4px}}
-@media(pointer:coarse){:host{--touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
+@media(pointer:coarse){:host{--touch:44px;--icon-touch:44px}.info,.scope button{min-height:36px}.info{min-width:34px}}
 
 button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding:4px 15px;white-space:normal;overflow-wrap:anywhere}
 .row:has(>button),.preset-actions{column-gap:8px;row-gap:6px;text-wrap:balance}
@@ -3498,8 +3554,8 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
 .block .block{border-radius:9px;padding-block:3px}
 .related-actions{align-items:center}
 
-.icon-action{width:var(--touch);height:var(--touch);min-width:var(--touch);max-width:none;min-height:var(--touch);padding:0;flex:0 0 var(--touch);display:inline-grid;place-items:center;border-radius:50%}.info.icon-action{width:28px;height:28px;min-width:28px;min-height:28px;flex:0 0 28px}@media(pointer:coarse){.info.icon-action{width:36px;height:36px;min-width:36px;min-height:36px;flex-basis:36px}}
-.transport .icon-action{flex:0 0 var(--touch)}
+.icon-action{width:var(--icon-touch);height:var(--icon-touch);min-width:var(--icon-touch);max-width:none;min-height:var(--icon-touch);padding:0;flex:0 0 var(--icon-touch);display:inline-grid;place-items:center;border-radius:50%}.info.icon-action{width:28px;height:28px;min-width:28px;min-height:28px;flex:0 0 28px}@media(pointer:coarse){.info.icon-action{width:36px;height:36px;min-width:36px;min-height:36px;flex-basis:36px}}
+.transport .icon-action{flex:0 0 var(--icon-touch);min-width:var(--icon-touch);min-height:var(--icon-touch)}
 @media(pointer:coarse){
   .icon-action:not(.info):not(.restore){position:relative;isolation:isolate;background:transparent;border:0}
   .icon-action:not(.info):not(.restore)::before{content:"";position:absolute;inset:6px;z-index:-1;background:var(--secondary-background-color,#8881);border:1px solid var(--line);border-radius:50%}
@@ -3518,14 +3574,22 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
 .field:has([aria-label="Fill button backgrounds"]),.field:has([aria-label="Keep all buttons transparent"]){grid-column:1/-1}
 @media(prefers-reduced-motion:reduce){.preview{transition:none!important;transform:var(--base-transform)!important}}
 
-.restore{margin-left:auto;flex:none;border:none;background:none;color:var(--accent);padding:4px;min-width:34px;--mdc-icon-size:20px}
+.restore{margin-left:auto;flex:none;border:none;background:none;color:var(--accent);padding:4px;min-width:var(--icon-touch);--mdc-icon-size:20px}
 .restore:disabled{color:var(--quiet);opacity:.37}
 .heading:has(.restore){flex:1}
 :is(ha-dialog,dialog) p{white-space:pre-line}:is(ha-dialog,dialog) input{width:100%}:is(ha-dialog,dialog) .row{justify-content:flex-end}
-.preview-dock .transport{display:grid;grid-template-columns:repeat(8,var(--touch));justify-content:center;margin:0 auto;gap:2px}
+.preview-dock .transport{display:flex;flex-wrap:wrap;justify-content:center;margin:2px auto;gap:3px}
 .preview-dock .transport button:nth-child(4){margin:0}
-@media(max-width:410px){.preview-dock .transport{grid-template-columns:repeat(4,var(--touch))}}
-@media(max-height:490px) and (min-width:410px){.preview-dock:has(.transport){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px}.preview-dock .transport{grid-template-columns:repeat(4,var(--touch))}}
+.preview-dock .transport .play-animation{flex:0 1 auto}
+@container(max-width:430px){
+  .preview-dock .transport{display:grid;grid-template-columns:repeat(7,var(--icon-touch))}
+  .preview-dock .transport .play-animation{grid-column:1/-1;grid-row:2;justify-self:center}
+}
+@container(max-width:340px){
+  .preview-dock .transport{grid-template-columns:repeat(4,var(--icon-touch))}
+  .preview-dock .transport .play-animation{grid-row:3}
+}
+@media(max-height:490px) and (min-width:550px){.preview-dock:has(.transport){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:5px}}
 @container(max-width:530px){.segments.main button{padding-inline:3px}}
 `,
     );
@@ -3578,20 +3642,6 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
       ? el("div", card, undefined, "bar-tools")
       : null;
     const dock = el("div", card, undefined, "preview-dock");
-    if (dockTools) {
-      const pin = el(
-        "button",
-        dockTools,
-        this._pinned ? "Unpin preview" : "Pin floating preview",
-      );
-      pin.type = "button";
-      iconButton(pin, this._pinned ? "mdi:pin-off-outline" : "mdi:pin-outline");
-      pin.onclick = () => {
-        this._pinned = !this._pinned;
-        this.render();
-      };
-      if (this._pinned) dock.classList.add("pinned");
-    }
     const body = el("div", card);
     const footer = el("div", null, undefined, "row related-actions");
     const row = (p) => el("div", p, undefined, "row");
@@ -3765,7 +3815,8 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
         selector.setAttribute("aria-label", title);
         selector.addEventListener("value-changed", (e) => {
           e.stopPropagation();
-          if (!selector.disabled && e.detail) fn(e.detail.value);
+          if (generation === this._renderGeneration && selector.isConnected &&
+              !selector.disabled && e.detail) fn(e.detail.value);
         });
         return selector;
       } catch {
@@ -3790,6 +3841,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
       label.htmlFor = i.id = newId();
       i.setAttribute("aria-label", title);
       const change = (v) => {
+        if (generation !== this._renderGeneration || !i.isConnected) return;
         const position = this.scrollSnapshot();
         fn(v);
         if (!transient) this.dirty();
@@ -4636,12 +4688,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
             const changed = next.action !== action.action;
             save(next);
             if (changed) paint();
-            else if (next.action === "navigate") {
-              const path = extra.querySelector(
-                '[aria-label="Custom navigation path"]',
-              );
-              if (path) path.value = next.navigation_path || "";
-            }
+            else if (next.action === "navigate") paint();
           },
           label + " action",
         );
@@ -4656,10 +4703,10 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
             picker && customElements.get("ha-selector-ui_action");
           if (picker) {
             picker.value = action;
-            picker.hidden = serviceAction;
+            picker.hidden = serviceAction || type === "navigate";
           }
           select.value = type;
-          select.closest(".field").hidden = !!nativeUI && !serviceAction;
+          select.closest(".field").hidden = !!nativeUI && !serviceAction && type !== "navigate";
           if (!nativeUI && type === "url")
             field(controls, "URL", action.url_path || "", (v) =>
               save({ ...action, url_path: v }),
@@ -4910,6 +4957,10 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
               paint();
             });
           if (type !== "navigate") return;
+          // One path editor owns navigation selection. The HA ui_action
+          // navigation input is hidden here so it cannot reset this selection.
+          const CUSTOM = "__custom__", currentPath = action.navigation_path || "";
+          let choices = [], explicitCustom = false;
           const setPath = (path, id) => {
             const next = { ...action, navigation_path: path };
             delete next.dashboardId;
@@ -4917,46 +4968,45 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
             save(next);
             if (picker) picker.value = next;
           };
-          const path = field(
-            controls,
-            "Custom navigation path",
-            action.navigation_path || "",
-            (v) => setPath(v),
-          );
-          // ui_action already supplies a navigation picker. Supplement it with accessible panel and view results.
-          if (!picker || !customElements.get("ha-selector-ui_action")) {
-            const nav = native(
-              controls,
-              "navigation",
-              path.value,
-              (v) => {
-                path.value = v;
-                setPath(v);
-              },
-              "Navigation path",
-            );
-            if (nav && picker)
-              customElements
-                .whenDefined("ha-selector-ui_action")
-                .then(() => nav.remove());
-          }
-          const search = field(
-            controls,
-            "Search destinations",
-            "",
-            () => {},
-            null,
-            null,
-            true,
-          );
-          destinationMenu(
-            search,
-            () => (routes ??= destinations(this._hass)),
-            (item) => {
-              path.value = item.path;
-              setPath(item.path, item.id);
-            },
-          );
+          const nav = field(controls, "Navigation path", CUSTOM, (value) => {
+            explicitCustom = value === CUSTOM;
+            if (!explicitCustom) {
+              const item = choices.find((row) => row.path === value);
+              if (item) { setPath(item.path, item.id); path.value = item.path; }
+            }
+            path.closest(".field").hidden = !explicitCustom;
+          }, [[CUSTOM, "Custom navigation path"]], null, true);
+          const path = field(controls, "Custom navigation path", currentPath,
+            (v) => { explicitCustom = true; setPath(v); });
+          const syncPaths = (rows) => {
+            if (!nav.isConnected || generation !== this._renderGeneration) return;
+            choices = rows;
+            nav.replaceChildren(...rows.map((row) => new Option(
+              row.title + " · " + row.path, row.path)),
+              new Option("Custom navigation path", CUSTOM));
+            const exact = rows.find((row) => row.path === action.navigation_path);
+            const renamed = !exact && action.dashboardId && rows.find((row) =>
+              row.id === action.dashboardId &&
+              row.path.replace(/^\/[^/]+/, "") ===
+                (action.navigation_path || "").replace(/^\/[^/]+/, ""));
+            // Preserve the original durable association until the user selects
+            // a destination; a temporarily missing route is displayed as custom.
+            const selected = !explicitCustom && (exact || renamed);
+            nav.value = selected ? selected.path : CUSTOM;
+            path.closest(".field").hidden = !!selected;
+          };
+          path.closest(".field").hidden = false;
+          if (this._hass) (routes ??= destinations(this._hass))
+            .then(syncPaths).catch(() => syncPaths([]));
+          const search = field(controls, "Search destinations", "", () => {},
+            null, null, true);
+          if (this._hass) destinationMenu(search, () => routes, (item) => {
+            if (!nav.isConnected) return;
+            explicitCustom = false;
+            setPath(item.path, item.id);
+            path.value = item.path;
+            syncPaths(choices);
+          });
         };
         paint();
         button(advanced, "Apply action JSON", () => {
@@ -4995,8 +5045,6 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     const barIds = Object.keys(this.draft.bars);
     if (!barIds.includes(this._selected)) this._selected = barIds[0];
     if (dockTools) {
-      const pin = dockTools.firstChild;
-
       const globalKey = "";
       if (inBars) {
         if (!barIds.length) this._global = true;
@@ -5032,7 +5080,6 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
         null,
         true,
       );
-      dockTools.append(pin);
     }
 
     const dashboardTools = (parent, barId) => {
@@ -7195,19 +7242,6 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     for (const d of tree.querySelectorAll("details[data-section-key]"))
       if (prior?.has(d.dataset.sectionKey))
         d.open = prior.get(d.dataset.sectionKey);
-    const clearance = el("div", card);
-    clearance.setAttribute("aria-hidden", "true");
-    const resize = () => {
-      clearance.style.height =
-        previewClearance(
-          dock.getBoundingClientRect().height,
-          this._pinned && dock.classList.contains("pinned"),
-        ) + "px";
-    };
-    if (typeof ResizeObserver !== "undefined") {
-      this._previewObserver = new ResizeObserver(resize);
-      this._previewObserver.observe(dock);
-    }
     for (const n of tree.querySelectorAll(
       "textarea,input[type=file],select:not([aria-label])",
     )) {
@@ -7249,8 +7283,8 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     // dashboard and lets the browser clamp its scroll offset.
     for (const menu of menus) menu.refresh();
     root.replaceChildren(tree);
-    this.drawPreview();
-    resize();
+    this.drawPreview(true);
+    this.bindPreviewDock();
     if (prior && focused) {
       const next = root.querySelectorAll(
         "input,button,select,textarea,ha-selector",
@@ -7259,16 +7293,90 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
         next.focus({ preventScroll: true });
     }
     this.restoreScroll(scrolls);
-    if (this._restorePositions) {
-      let index = 0;
-      for (let n = this.parentNode; n; n = n.parentNode || n.host)
-        if (n instanceof HTMLElement) {
-          const top = this._restorePositions[index++];
-          if (top != null && n.scrollTop !== top) n.scrollTop = top;
-        }
-      this._restorePositions = null;
-    }
+    this.restoreSessionScroll();
+    this._updateDock?.();
     this.status();
+    this.rememberSession();
+  }
+  restoreSessionScroll() {
+    if (!this._restorePositions || !this.isConnected) return;
+    const positions = new Map(this._restorePositions);
+    this._restorePositions = null;
+    for (const [layer, key] of editorScrollKeys(this))
+      if (positions.has(key)) layer.scrollTop = positions.get(key);
+  }
+  unbindPreviewDock() {
+    cancelAnimationFrame(this._dockFrame);
+    cancelAnimationFrame(this._sessionFrame);
+    this._dockAbort?.abort();
+    this._dockAbort = null;
+    this._previewObserver?.disconnect();
+    this._previewObserver = null;
+    this._updateDock = null;
+  }
+  bindPreviewDock() {
+    this.unbindPreviewDock();
+    const dock = this.shadowRoot.querySelector(".preview-dock"),
+      card = this.shadowRoot.querySelector("ha-card");
+    if (!this.isConnected || !card) return;
+    const abort = this._dockAbort = new AbortController();
+    const options = { signal: abort.signal, passive: true };
+    const ancestors = editorAncestors(this);
+    let shift = 0;
+    dock?.style.removeProperty("--preview-shift");
+    // Translate the in-flow preview within its card. Unlike CSS sticky it
+    // doesn't choose a non-scrolling overflow:hidden HA wrapper as its root.
+    const update = this._updateDock = () => {
+      if (!dock?.isConnected || !dock.children.length) return;
+      let top = 0, bottom = window.visualViewport?.height || innerHeight;
+      for (const layer of ancestors) {
+        if (layer === document.body || layer === document.documentElement) continue;
+        if (/auto|scroll|overlay|hidden|clip/.test(getComputedStyle(layer).overflowY)) {
+          const r = layer.getBoundingClientRect();
+          top = Math.max(top, r.top + layer.clientTop);
+          bottom = Math.min(bottom, r.top + layer.clientTop + layer.clientHeight);
+        }
+        // HA headers can overlay the dashboard rather than its scroll owner.
+        const header = layer.shadowRoot?.querySelector("app-header,ha-top-app-bar-fixed");
+        if (header) {
+          const r = header.getBoundingClientRect();
+          if (r.top <= top + 1 && r.bottom > top) top = r.bottom;
+        }
+      }
+      dock.style.setProperty("--preview-limit", Math.max(0, (bottom-top)*.45) + "px");
+      const rect = dock.getBoundingClientRect();
+      const naturalTop = rect.top - shift;
+      shift = Math.max(0, Math.min(top - naturalTop, card.getBoundingClientRect().bottom -
+        naturalTop - rect.height));
+      dock.style.setProperty("--preview-shift", shift + "px");
+      dock.toggleAttribute("data-stuck", shift > 0);
+      card.style.setProperty("--preview-clearance", shift > 0 ? rect.height + 8 + "px" : "0px");
+    };
+    const checkpoint = () => {
+      update();
+      // Coalesce scroll/disclosure checkpoints to one write per frame.
+      cancelAnimationFrame(this._sessionFrame);
+      this._sessionFrame = requestAnimationFrame(() => this.rememberSession());
+    };
+    for (const layer of editorScrollOwners(this))
+      layer.addEventListener("scroll", checkpoint, options);
+    window.addEventListener("scroll", checkpoint, options);
+    window.addEventListener("resize", update, options);
+    window.visualViewport?.addEventListener("resize", update, options);
+    window.visualViewport?.addEventListener("scroll", update, options);
+    this.shadowRoot.addEventListener("toggle", checkpoint, {...options, capture:true});
+    this.shadowRoot.addEventListener("change", checkpoint, options);
+    if (typeof ResizeObserver !== "undefined") {
+      this._previewObserver = new ResizeObserver(() => {
+        cancelAnimationFrame(this._dockFrame);
+        this._dockFrame = requestAnimationFrame(update);
+      });
+      this._previewObserver.observe(card);
+      if (dock) this._previewObserver.observe(dock);
+      for (const layer of editorScrollOwners(this))
+        if (layer !== document.scrollingElement) this._previewObserver.observe(layer);
+    }
+    update();
   }
   syncRepeat() {
     if (!this.repeatButton) return;
@@ -7283,6 +7391,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
       : "mdi:repeat";
   }
   stopLab() {
+    this._cycleToken = null;
     clearTimeout(this._cycleTimer);
     clearTimeout(this._repeatTimer);
     this._repeat = false;
@@ -7293,20 +7402,37 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     this._comparison = [];
   }
   cycle() {
-    const o = this.labOptions;
-    if (!this.lab || scrollMode(o) === "always") return;
+    const o = this.labOptions, lab = this.lab;
+    if (!lab || scrollMode(o) === "always") return;
     clearTimeout(this._cycleTimer);
     clearTimeout(this._repeatTimer);
-    this.lab.reset();
-    this.lab.show(true);
-    this._cycleTimer = setTimeout(() => {
-      this.lab.scroll(scrollMode(o) === "direction" ? -101 : 101);
-      if (this._repeat)
-        this._repeatTimer = setTimeout(
-          () => this.cycle(),
-          o.idleMs + o.showMs + 400,
-        );
-    }, o.hideMs);
+    lab.reset();
+    const bar = this.preview?.querySelector(".preview");
+    if (bar) {
+      bar.style.transition = "none";
+      // Flush the visible initial state. The shared paint function restores
+      // the configured hide/return transition on the next state change.
+      bar.getBoundingClientRect();
+    }
+    // Draw the visible start frame before changing CSS transition targets.
+    // A frame boundary (not a guessed delay) ensures repeated play works.
+    const cycle = this._cycleToken = Symbol();
+    const current = () => this.lab === lab && this._cycleToken === cycle;
+    requestAnimationFrame(() => {
+      if (!current()) return;
+      requestAnimationFrame(() => {
+        if (!current()) return;
+        lab.show(true);
+        this._cycleTimer = setTimeout(() => {
+          if (!current()) return;
+          lab.show(false);
+          if (this._repeat)
+            this._repeatTimer = setTimeout(() => {
+              if (current()) this.cycle();
+            }, o.showMs);
+        }, o.hideMs + o.idleMs);
+      });
+    });
   }
 
   motionLab({ body, field, button, el, dock }) {
@@ -7334,7 +7460,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
           "Movement is disabled by your reduced-motion preference.";
         return;
       }
-      const { hideMs, idleMs, showMs } = this.labOptions;
+      const { hideMs, idleMs, showMs } = this.labOptions || {};
       const total = hideMs + idleMs + showMs;
       if (!total || (!hideMs && !showMs)) {
         comparison.textContent =
@@ -7399,7 +7525,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
         },
       ],
       ["Test return", () => this.lab.reset()],
-      ["Test complete cycle", () => this.cycle()],
+      ["Play animation", () => this.cycle()],
       ["Scroll down", () => this.lab.scroll(101)],
       ["Scroll up", () => this.lab.scroll(-101)],
       [
@@ -7413,7 +7539,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
         "Repeat animation",
         () => {
           if (this._repeat) {
-            this.drawPreview();
+            this.drawPreview(true);
             return;
           }
           this._repeat = true;
@@ -7421,11 +7547,12 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
           this.cycle();
         },
       ],
-      ["Reset to visible", () => this.drawPreview()],
+      ["Reset to visible", () => this.drawPreview(true)],
     ]) {
       const control = button(tools, label, () => {
         if (this.lab && this.lab.options.mode !== "always") {
           if (label !== "Repeat animation") {
+            this._cycleToken = null;
             clearTimeout(this._repeatTimer);
             clearTimeout(this._cycleTimer);
             this._repeat = false;
@@ -7434,12 +7561,15 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
           fn();
         }
       });
-      iconButton(control, "mdi:" + symbols.shift());
+      const symbol = symbols.shift();
+      if (label === "Play animation") {
+        control.classList.add("primary", "play-animation");
+      } else iconButton(control, "mdi:" + symbol);
       if (label === "Repeat animation") {
         this.repeatButton = control;
         this.syncRepeat();
       }
-      if (label === "Test complete cycle") control.classList.add("primary");
+
     }
     const simulator = el("div", body);
     simulator.style.cssText =
@@ -7448,13 +7578,17 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
       el("p", simulator, "Simulated dashboard · " + i);
     let y = 0;
     simulator.onscroll = () => {
+      this._cycleToken = null;
+      clearTimeout(this._cycleTimer);
+      clearTimeout(this._repeatTimer);
+      this._repeat = false;
+      this.syncRepeat();
       this.lab?.scroll(simulator.scrollTop - y);
       y = simulator.scrollTop;
     };
   }
-  drawPreview() {
-    if (!this.preview?.isConnected) return;
-    this.stopLab();
+  drawPreview(force = false) {
+    if (!this.preview?.isConnected || !this.draft) return;
     const trial = this._tryOriginal,
       draft = trial ? clone(this.draft) : this.draft;
     if (trial)
@@ -7501,7 +7635,22 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
       ).scrollMode;
     }
     const box = this.preview;
-    box.replaceChildren();
+    const libraryButton = this._tab === "buttons" ? catalog(draft)[this._button] : null;
+    this._previewEntities = [...new Set([...o.items, ...(libraryButton ? [libraryButton] : [])]
+      .flatMap((b) => [b.entity, b.doorEntity]).filter(Boolean))];
+    const signature = JSON.stringify([o, dark, this._tab, !!trial, libraryButton,
+      libraryButton?.doorEntity && this._hass?.states?.[libraryButton.doorEntity]?.state,
+      o.items.map((b) => [buttonState(b, this._hass?.states || {}),
+        b.doorEntity && this._hass?.states?.[b.doorEntity]?.state])]);
+    if (!force && this._paintedPreview === box && this._previewSignature === signature) return;
+    this._paintedPreview = box;
+    this._previewSignature = signature;
+    this.stopLab();
+    // Keep a stable stylesheet node rather than remove/reinsert it during
+    // mobile foregrounding. CSSOM and icon nodes stay attached to this preview.
+    let style = box.querySelector(":scope > style");
+    if (!style) { style = document.createElement("style"); box.append(style); }
+    for (const child of [...box.children]) if (child !== style) child.remove();
     box.style.cssText =
       "overflow:hidden;padding:8px 0;border-radius:10px;background:" +
       (dark ? "#202429;color:white" : "#eef2f6;color:#223344");
@@ -7512,14 +7661,13 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
       p.append(el);
       return el;
     };
-    const style = make(box, "style", "");
-    style.textContent =
+    let css =
       "@keyframes fnb-spin{to{transform:rotate(360deg)}}" +
       "@media(prefers-reduced-motion:reduce){.preview-item ha-icon{animation:none!important}}";
     const item = (parent, b, state, i) => {
       const node = make(parent, "div", "preview-item item-" + i);
       node.inert = true;
-      style.textContent += buttonStyle(
+      css += buttonStyle(
         b,
         o,
         dark,
@@ -7532,7 +7680,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     };
     if (this._tab === "buttons") {
       const sample = make(box, "div", "sample"),
-        b = catalog(this.draft)[this._button];
+        b = libraryButton;
       if (!b) return;
       ["inactive", "active", "unavailable"].forEach((state, i) => {
         const col = make(sample, "div", "", state);
@@ -7551,6 +7699,8 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
           i,
         );
       });
+      style.textContent = css;
+      this._updateDock?.();
       return;
     }
     const note = make(
@@ -7566,7 +7716,14 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
             scrollMode(o),
           ].join(" · "),
     );
-    if (o.visible === false) return;
+    if (o.visible === false) {
+      style.textContent = css;
+      this.labOptions = o;
+      for (const control of this.shadowRoot.querySelectorAll(".transport button"))
+        control.disabled = true;
+      this._updateDock?.();
+      return;
+    }
     const bar = make(box, "div", "preview");
     const paint = (hidden) => {
       styleBar(bar, o, dark, false, hidden);
@@ -7583,6 +7740,7 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     o.items.forEach((b, i) =>
       item(bar, b, buttonState(b, this._hass?.states || {}), i),
     );
+    style.textContent = css;
     const rects = [...bar.children]
       .map((n) => n.getBoundingClientRect())
       .sort((a, b) => a.left - b.left);
@@ -7596,6 +7754,9 @@ button{border-radius:9999px;min-height:0;font-size:1rem;line-height:1.25;padding
     this.labOptions = o;
     this.lab = new VisibilityController(paint);
     this.lab.configure(o);
+    for (const control of this.shadowRoot.querySelectorAll(".transport button"))
+      control.disabled = scrollMode(o) === "always";
+    this._updateDock?.();
   }
 }
 class FloatingNavSettingsEditor extends HTMLElement {

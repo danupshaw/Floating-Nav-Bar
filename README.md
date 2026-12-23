@@ -1,8 +1,17 @@
 # Floating Nav Bar
 
-**Navigation Management Center · v0.5.0**
+**Navigation Management Center · v0.5.1**
 
-v0.5.0 — Install with automatic verified backups, keep recovery copies until you delete them, and continue editing after returning to the app. This update also adds a shared color picker and improves pinned previews, motion comparisons and action targeting.
+v0.5.1 — Keep live draft previews at the top while scrolling, preserve editing context across application resume, play complete motion cycles, and choose existing or custom navigation destinations explicitly.
+
+- Configure, Appearance, Motion Lab and Button Library automatically keep the preview visible when you scroll past it. The old bottom pin is removed.
+- Draft controls and the preview remain synchronized through reattachment and configuration refresh. The editor preserves scroll position, sections, selections and unsaved settings.
+- Active-state icons demonstrate spinning without installation.
+- Motion Lab's Play animation control demonstrates hide, hidden delay and return using the current draft timing, movement and opacity. Animation comparison remains available.
+- Select a discovered navigation destination or choose Custom navigation path. Unavailable saved paths are preserved.
+- Existing color picker, action target controls and verified dashboard backup safeguards are retained.
+
+Native Home Assistant Companion App testing and Marketplace installation remain separate verification steps.
 
 Dashboard writes require a secure Home Assistant connection. To bring forward backups from an earlier release, import them in Backup & Restore using the original recovery passphrase.
 
@@ -54,7 +63,7 @@ Requires Home Assistant 2026.11+ for Marketplace and Bubble Card (development ta
 
 ## Find your settings
 
-- **Nav Bars** keeps the selected bar, screen and preview theme across Configure, Appearance and Motion Lab. Choose **Global Defaults** in the same selector to edit the protected template. The pin moves the preview to the bottom. Open **Manage** in Configure to rename, duplicate or delete an individual bar.
+- **Nav Bars** keeps the selected bar, screen and preview theme across Configure, Appearance and Motion Lab. Choose **Global Defaults** in the same selector to edit the protected template. The preview automatically stays at the top of the visible content area while you scroll past it; no pin control is necessary. Open **Manage** in Configure to rename, duplicate or delete an individual bar.
 
 - **Button Library** lets you browse or search reusable shortcuts by label, icon, entity or ID. Edit a button directly. Reset individual appearance values to use default styling. Duplicate creates an independent copy with a new ID, including the original actions, themes, conditions and bindings. Rename keeps the ID. Deletion lists affected bars before removing the shortcut from their layouts.
 - **Backup & Restore** groups export, merge and replacement options separately.
@@ -119,11 +128,11 @@ New entity selections bind to registry IDs. Missing bindings disable dependent c
 
 Select **Choose color** to open one popup with a spectrum, searchable names, hex entry and a color preview. The color is added to the draft when you select **Use color**. Opening or dismissing the popup keeps the existing value, including inherited and theme-dependent colors. Color opacity and transparent button fills remain separate settings.
 
-Pinning keeps the actual bar or button preview in view and lets selectors and page navigation scroll normally. Preview Home Assistant, light and dark themes without changing the dashboard theme. Motion Lab keeps its compact transport next to the animation.
+Automatic top pinning keeps the actual bar or button preview in view while selectors and page navigation scroll normally. Preview Home Assistant, light and dark themes without changing the dashboard theme. Motion Lab keeps its compact transport next to the animation.
 
 ## Motion Lab
 
-Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. Choose separate **Hide speed pattern** and **Return speed pattern** settings. Use **Stop repeating animation** to cancel the loop and restore the visible preview. Compare the five acceleration patterns side by side using the current draft’s hide, delay and return durations. Every dot returns to its start and you can replay the comparison. The transport stays with the preview while you scroll. From left to right the controls hide, return, play a complete cycle, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
+Select a bar and screen. Preview position is temporary. Motion edits change the selected draft scope. Choose separate **Hide speed pattern** and **Return speed pattern** settings. Use **Stop repeating animation** to cancel the loop and restore the visible preview. Compare the five acceleration patterns side by side using the current draft’s hide, delay and return durations. Every dot returns to its start and you can replay the comparison. The transport stays with the preview while you scroll. Use **Play animation** to see the complete hide, hidden delay and return sequence. The other controls allow manual hide, return, scroll down, scroll up, stop scrolling, repeat and reset. The sample dashboard also accepts scrolling. Tests leave saved settings unchanged. Reset ends the cycle. Idle mode returns after inactivity. Direction mode waits for upward movement before starting the return delay. Inline and always-visible bars stay visible. Hidden controls are inert. Reduced motion suppresses sliding and transitions. No opacity helpers or Card-mod classes are needed.
 
 ## Backup and restore
 

@@ -110,7 +110,7 @@ with sync_playwright() as p:
     assert action_position[0]>0 and abs(action_position[0]-action_position[1])<5 and all(action_position[2:]),action_position
     assert ev("""async()=>{const ds=await destinations({...h,user:{is_admin:false}});return ds.some(d=>d.path==='/test/one')&&ds.some(d=>d.path==='/demo')&&!ds.some(d=>d.path==='/private')&&followDashboard({action:'navigate',dashboardId:'durable',navigation_path:'/old/one'},await listDashboards(h)).navigation_path==='/test/one'}""")
     assert ev("""()=>{tab('lab');btn('Scroll down').click();let ok=m.lab.hidden;btn('Reset to visible').click();return ok&&!m.lab.hidden}""")
-    assert ev("""()=>{tab('bars');btn('Pin floating preview').click();scrollTo(0,document.documentElement.scrollHeight);return box(m.saveBtn).bottom<box(q('.preview-dock')).top}""")
+    assert ev("""()=>{tab('bars');scrollTo(0,0);const dock=q('.preview-dock'),before=box(dock).top;scrollTo(0,before+80);m._updateDock();return Math.abs(box(dock).top)<2&&!btn('Pin floating preview')}""")
     assert ev("""()=>{const bar=m.draft.bars.true,old=JSON.stringify([bar.buttons,bar.placements,bar.exceptions]);tab('appearance');btn('Reset appearance settings').click();confirmEdit();return !bar.height&&old===JSON.stringify([bar.buttons,bar.placements,bar.exceptions])}""")
     ev("""()=>{tab('advanced');q('textarea').value=JSON.stringify({bars:{third:{name:'Imported',buttons:['energy']}}});btn('Merge & Save').click();confirmEdit()}""")
     t.wait_for_timeout(100)
@@ -262,9 +262,9 @@ with sync_playwright() as p:
     }""")
     for width,height in [(320,660),(390,844),(844,390),(820,1180),(1280,720)]:
         t.set_viewport_size({'width':width,'height':height})
-        assert ev("""()=>{tab('lab');if(!m._pinned)btn('Pin floating preview').click();scrollTo(0,document.documentElement.scrollHeight);
-          const dock=box(q('.preview-dock')),tools=box(q('.transport'));
-          return dock.top>=-1&&tools.bottom<=dock.bottom+1&&box(m.preview).top>=dock.top-1&&box(m.saveBtn).bottom<=dock.top&&q(".bar-tools").parentNode!==q(".preview-dock")
+        assert ev("""()=>{tab('lab');scrollTo(0,0);const node=q('.preview-dock');scrollTo(0,box(node).top+100);m._updateDock();
+          const dock=box(node),tools=box(q('.transport'));
+          return dock.top>=-1&&dock.top<=2&&tools.bottom<=dock.bottom+1&&box(m.preview).top>=dock.top-1&&q(".bar-tools").parentNode!==node
         }"""),width
     # A dialog element double exercises the registered Home Assistant branch.
     assert ev("""async()=>{
@@ -564,12 +564,11 @@ with sync_playwright() as p:
     }""")
     load()
     t.set_viewport_size({"width":390,"height":844})
-    t.get_by_role("button",name="Pin floating preview",exact=True).click()
     ev("scrollTo(0,document.documentElement.scrollHeight)")
     for panel in ["Button Library","Backup & Restore","Nav Bars","Appearance","Motion Lab",
                   "Button Library","Nav Bars","Configure"]:
         t.get_by_role("button",name=panel,exact=True).click(timeout=3000)
-    assert ev("m._tab==='bars'&&m._pinned&&m.preview.isConnected")
+    assert ev("m._tab==='bars'&&!btn('Pin floating preview')&&m.preview.isConnected")
     assert ev("""async()=>{
       h.services={light:{turn_on:{target:{entity:[{domain:'light'}]},fields:{brightness_pct:{name:'Brightness',selector:{number:{min:0,max:100}}},rgb_color:{name:'Color',selector:{color_rgb:{}}}}}}};
       customElements.define('ha-selector',class extends HTMLElement{});
@@ -636,11 +635,201 @@ with sync_playwright() as p:
       }
       return true;
     }""")
+    # v0.5.1: test real layout in a nested HA-like scroller behind a header,
+    # including an overflow:hidden wrapper that breaks native sticky.
+    load()
+    t.emulate_media(reduced_motion="no-preference")
+    assert ev("""()=>{const owner=document.createElement('div');
+      if(!customElements.get('ha-icon'))customElements.define('ha-icon',class extends HTMLElement{
+        set icon(value){this._icon=value;this.textContent=({"mdi:star":"★","mdi:energy":"⚡","mdi:eye-off-outline":"◉","mdi:eye-outline":"◎","mdi:repeat":"↻","mdi:stop":"■","mdi:restore":"↶","mdi:arrow-up":"↑","mdi:arrow-down":"↓","mdi:cog-outline":"⚙","mdi:dots-horizontal":"⋯"})[value]||"◆";this.style.alignItems="center";this.style.justifyContent="center"}
+        get icon(){return this._icon}
+      });
+      owner.id='ha-test-scroll';owner.style.cssText='height:calc(100vh - 56px);margin-top:56px;overflow:auto';
+      const wrapper=document.createElement('div');wrapper.style.overflow='hidden';
+      document.body.append(owner);owner.append(wrapper);wrapper.append(m);window.owner=owner;return true}""")
+    for dark in [False,True]:
+        for width,height in [(320,660),(390,844),(820,1180),(1280,720),(844,390)]:
+            t.set_viewport_size({"width":width,"height":height})
+            for panel in ["bars","appearance","lab","buttons"]:
+                check=ev("""async([panel,dark])=>{
+                  h.themes.darkMode=dark;m._theme='auto';document.body.style.fontFamily='Arial,sans-serif';
+                  for(const [key,value] of Object.entries({'--card-background-color':dark?'#1e2228':'#fff','--primary-text-color':dark?'#e8eaed':'#212529','--secondary-text-color':dark?'#bac1c9':'#687681','--secondary-background-color':dark?'#313740':'#eef1f5','--divider-color':dark?'#525b66':'#ccd1d6'}))m.style.setProperty(key,value);
+                  document.body.style.background=dark?'#14181d':'#f4f5f7';m._global=false;m._selected='true';m._button='star';tab(panel);
+                  // Give each panel enough content to exercise the sticky interval.
+                  for(const d of m.shadowRoot.querySelectorAll('details.block')) d.open=true;
+                  owner.scrollTop=0;await new Promise(requestAnimationFrame);
+                  const dock=q('.preview-dock'),nav=q('.panel-navigation'),normal=box(dock).top,top=box(owner).top;
+                  if(normal<=top||box(nav).top>=normal)return [normal,top,'initial'];
+                  owner.scrollTop=normal-top+90;await new Promise(requestAnimationFrame);
+                  const pinned=box(dock), navBox=box(nav);
+                  if(Math.abs(pinned.top-top)>2||navBox.top>=top||!dock.hasAttribute('data-stuck')||btn('Pin floating preview'))return [pinned.top,top,navBox.top,owner.scrollTop,panel];
+                  if(pinned.height>owner.clientHeight*.45+2||pinned.left<0||pinned.right>innerWidth+1)return ['dock size',pinned];
+                  owner.scrollTop=0;await new Promise(requestAnimationFrame);
+                  if(Math.abs(box(dock).top-normal)>2||dock.hasAttribute('data-stuck'))return ['return',box(dock).top,normal];
+                  // Actual rendered geometry for visible app actions, scoped to card.
+                  const bad=[...m.shadowRoot.querySelectorAll('button')].filter(b=>{
+                    if(!b.getClientRects().length||b.closest('.popup')||b.closest('dialog'))return false;
+                    const r=box(b),c=getComputedStyle(b);return r.width>0&&(r.left<-1||r.right>innerWidth+1||(!b.classList.contains('icon-action')&&parseFloat(c.borderTopLeftRadius)<r.height/2));
+                  }).map(b=>[b.textContent,b.getAttribute('aria-label'),box(b).right]);
+                  return bad.length?bad:true;
+                }""",[panel,dark])
+                assert check is True,(width,height,panel,dark,check)
+                if (width,height) in [(390,844),(820,1180),(1280,720)] and panel in ["bars","appearance","lab","buttons"]:
+                    ev("""()=>{owner.scrollTop=box(q('.preview-dock')).top-box(owner).top+95;m._updateDock()}""")
+                    audit=Path(os.environ.get("AUDIT_DIR","/tmp/fnb501-audit"));audit.mkdir(exist_ok=True)
+                    t.screenshot(path=str(audit/f"{width}-{panel}-{'dark' if dark else 'light'}.png"))
+    # Persist the selected scope and disclosure state across both reattachment
+    # and real element replacement, not only synthetic pageshow events.
+    t.set_viewport_size({"width":390,"height":844})
+    assert ev("""async()=>{
+      m._tab='bars';m._screen='mobile';m._selected='true';m.render();
+      const section=[...m.shadowRoot.querySelectorAll('details')].find(d=>d.querySelector('summary').textContent.includes('Individual button placement'));
+      section.open=true;const item=section.querySelector('details');item.open=true;
+      const field=item.querySelector('[aria-label="Horizontal adjustment (px)"]');field.closest('details').open=true;
+      field.scrollIntoView({block:'center'});await new Promise(requestAnimationFrame);
+      field.value='19';field.oninput();const y=owner.scrollTop,scope=m._renderedScope;
+      const draft=m.draft,preview=m.preview;window.dispatchEvent(new PageTransitionEvent('pagehide'));
+      owner.firstElementChild.removeChild(m);owner.firstElementChild.append(m);
+      window.dispatchEvent(new PageTransitionEvent('pageshow'));
+      if(!field.isConnected||m.draft!==draft||m.preview!==preview||!section.open||!item.open||Math.abs(owner.scrollTop-y)>3)return ['reattach',owner.scrollTop,y];
+      field.value='23';field.oninput();const after=JSON.stringify(m.draft),html=m.preview.innerHTML;
+      await new Promise(r=>setTimeout(r,180));m.hass={...h,connection:{}};m.setConfig({settings:data});
+      if(after!==JSON.stringify(m.draft)||html!==m.preview.innerHTML||Math.abs(owner.scrollTop-y)>4)return ['late update',owner.scrollTop,y];
+      m.rememberSession();const old=m,next=document.createElement('floating-nav-settings');
+      next.hass=h;next.setConfig({settings:data});old.replaceWith(next);window.m=next;
+      await new Promise(requestAnimationFrame);
+      if(next._renderedScope!==scope||!next._dirty||after!==JSON.stringify(next.draft)||Math.abs(owner.scrollTop-y)>4)return ['reconstruct',owner.scrollTop,y,next._renderedScope,scope];
+      const replacement=[...next.shadowRoot.querySelectorAll('details')].find(d=>d.dataset.sectionKey===item.dataset.sectionKey);
+      if(!replacement?.open)return ['collapsed'];
+      const input=replacement.querySelector('[aria-label="Horizontal adjustment (px)"]');input.value='27';input.oninput();
+      if(!next.preview.innerHTML.includes('translate(27px,'))return ['stale preview'];
+      await next.save();
+      const installed=add({bar_id:'true',settings_dashboard:'test'});
+      await wait();const verified=installed.opts?.items[0]?.offsetX===27;installed.remove();
+      return verified&&JSON.stringify(data)===JSON.stringify(next.draft)&&!next._dirty;
+    }""") is True
+    assert ev("""async()=>{
+      const draft=m.draft,old=structuredClone(data);
+      old.bars.true.name='Stale server replay';
+      m.setConfig({settings:old});await wait();
+      if(m.draft!==draft||m.draft.bars.true.name==='Stale server replay')return false;
+      const call=h.callWS;
+      let finish;h.callWS=(req)=>req.type==='lovelace/config'?
+        new Promise(resolve=>finish=resolve):call(req);
+      m.hass=h;m.setConfig({settings:old});
+      const input=m.shadowRoot.querySelector('[aria-label="Horizontal adjustment (px)"]');
+      input.value='31';input.oninput();const after=JSON.stringify(m.draft);
+      if(finish)finish({views:[{cards:[{type:'custom:floating-nav-settings',settings:old}]}]});
+      await wait();h.callWS=call;m.hass=h;
+      return JSON.stringify(m.draft)===after&&m.preview.innerHTML.includes('translate(31px,');
+    }""")
+    # Actual Chromium frozen lifecycle boundary, first adjustment after resume.
+    cdp=t.context.new_cdp_session(t)
+    import time
+    for idle in [0.15,2.0]:
+        cdp.send("Page.setWebLifecycleState",{"state":"frozen"})
+        time.sleep(idle)
+        cdp.send("Page.setWebLifecycleState",{"state":"active"})
+    assert ev("""()=>{tab('appearance');const field=q('[aria-label="Max width (px)"]'),before=m.preview.innerHTML;
+      field.value='331';(field.oninput||field.onchange)();return before!==m.preview.innerHTML&&m.preview.querySelector('.preview').style.width==='331px'}""")
+    # Explicit navigation dropdown selection and custom fallback after rediscovery,
+    # including all three gestures and durable dashboard identities.
+    assert ev("""async()=>{
+      if(!customElements.get('ha-selector'))customElements.define('ha-selector',class extends HTMLElement{});
+      if(!customElements.get('ha-selector-ui_action'))customElements.define('ha-selector-ui_action',class extends HTMLElement{});
+      m._button='star';tab('buttons');
+      const gestures=[...m.shadowRoot.querySelectorAll('.gestures>details')];
+      for(const [index,key] of ['tap_action','double_tap_action','hold_action'].entries()){
+        const g=gestures[index];let action=g.querySelector('[aria-label="Action type"]');
+        action.value='navigate';action.onchange();await wait();
+        const nav=g.querySelector('select[aria-label="Navigation path"]'),custom=g.querySelector('[aria-label="Custom navigation path"]');
+        nav.value='/test/one';nav.onchange();
+        if(!g.querySelector('ha-selector[aria-label$="action"]')?.hidden)return false;
+        if(nav.value!=='/test/one'||!custom.closest('.field').hidden||m.draft.buttons.star[key].dashboardId!=='durable')return false;
+        nav.value='__custom__';nav.onchange();custom.value='/not-discovered';custom.onchange();
+        if(custom.closest('.field').hidden||m.draft.buttons.star[key].navigation_path!=='/not-discovered')return false;
+        nav.value='/demo';nav.onchange();
+        if(!custom.closest('.field').hidden||nav.value!=='/demo'||m.draft.buttons.star[key].navigation_path!=='/demo')return false;
+      }
+      await m.save();m.render();await wait();
+      if(![...m.shadowRoot.querySelectorAll('select[aria-label="Navigation path"]')].every(n=>n.value==='/demo')||
+        ![...m.shadowRoot.querySelectorAll('[aria-label="Custom navigation path"]')].every(n=>n.closest('.field').hidden))return false;
+      const action=m.draft.buttons.star.tap_action;action.navigation_path='/temporarily-unavailable';m.dirty();await m.save();m.render();await wait();
+      const nav=q('select[aria-label="Navigation path"]'),custom=q('[aria-label="Custom navigation path"]');
+      return nav.value==='__custom__'&&!custom.closest('.field').hidden&&custom.value==='/temporarily-unavailable';
+    }""")
+    # Computed animation state, not just presence of the CSS declaration.
+    assert ev("""async()=>{
+      const spin=q('[aria-label="Spin when active"]');spin.checked=true;spin.onchange();
+      const icons=[...m.preview.querySelectorAll('ha-icon')],active=icons[1];
+      if(getComputedStyle(active).animationName!=='fnb-spin'||icons[0].getAnimations().length||icons[2].getAnimations().length)return false;
+      const first=getComputedStyle(active).transform;await new Promise(r=>setTimeout(r,130));
+      if(first===getComputedStyle(active).transform)return false;
+      spin.checked=false;spin.onchange();return !m.preview.querySelector('.item-1 ha-icon').getAnimations().length;
+    }""")
+    # Cycle uses the actual installed styleBar timing and both phases.
+    cycle_result=ev("""async()=>{
+      m._tab='lab';m._screen='mobile';m._labPosition='top';m._selected='true';m.render();
+      const set=(title,value)=>{const n=q('[aria-label="'+title+'"]');n.value=String(value);(n.oninput||n.onchange)()};
+      set('Scroll visibility behavior','idle');
+      set('Hide duration (ms)',200);set('Return duration (ms)',300);set('Idle delay (ms)',400);
+      set('Hide speed pattern','ease-in');set('Return speed pattern','ease-out');
+      btn('Play animation').click();await new Promise(r=>setTimeout(r,100));
+      let bar=m.preview.querySelector('.preview');
+      if(!m.lab.hidden||getComputedStyle(bar).transitionDuration!=='0.2s, 0.2s'||!bar.style.transitionTimingFunction.includes('ease-in'))return ['hide',bar.style.transition,m.labOptions];
+      await new Promise(r=>setTimeout(r,250));
+      if(!m.lab.hidden||Math.abs(Number(getComputedStyle(bar).opacity)-m.labOptions.hiddenOpacity)>.06)return ['hidden',getComputedStyle(bar).opacity];
+      await new Promise(r=>setTimeout(r,350));
+      if(m.lab.hidden||!bar.style.transitionTimingFunction.includes('ease-out')||getComputedStyle(bar).transitionDuration!=='0.3s, 0.3s')return ['return',bar.style.transition];
+      await new Promise(r=>setTimeout(r,350));
+      if(Math.abs(Number(getComputedStyle(bar).opacity)-m.labOptions.opacity)>.06)return ['visible'];
+      btn('Play animation').click();await new Promise(r=>setTimeout(r,90));
+      if(!m.lab.hidden)return ['repeat'];
+      set('Hide duration (ms)',350);
+      return !m.lab.hidden&&m.labOptions.hideMs===350;
+    }""")
+    assert cycle_result is True,cycle_result
+    print("v0.5.1 nested sticky, lifecycle/reconstruction, path, spin and complete-cycle checks passed")
     t.emulate_media(reduced_motion="reduce")
     assert ev("""()=>{
       tab('lab');q('.pattern-demo').open=true;btn('Play comparison').click();
       return q('.pattern-demo [role="status"]').textContent.includes('reduced-motion') &&
         !q('.pattern-demo i').getAnimations().length;
     }""")
+    touch=browser.new_page(viewport={"width":320,"height":660},has_touch=True,is_mobile=True)
+    touch.on("pageerror",lambda e:errors.append(str(e)))
+    touch.route("**/*",lambda r:r.fulfill(body="<html><meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;font-family:Arial'></body></html>",content_type="text/html"))
+    touch.goto("http://localhost/test/one")
+    touch.add_script_tag(path=os.environ["BUBBLE_JS"],type="module")
+    touch.add_script_tag(path="floating-nav-bar.js")
+    touch.evaluate(fixture)
+    for width,height in [(320,660),(390,844),(820,1180)]:
+        touch.set_viewport_size({"width":width,"height":height})
+        for dark in [False,True]:
+            for panel in ["bars","appearance","lab","buttons","advanced","settings"]:
+                result=touch.evaluate("""([panel,dark])=>{
+                  h.themes.darkMode=dark;m._theme='auto';m._button='star';m._selected='true';
+                  for(const [k,v] of Object.entries({'--card-background-color':dark?'#1e2228':'#fff','--primary-text-color':dark?'#e8eaed':'#212529','--secondary-text-color':dark?'#bac1c9':'#687681','--secondary-background-color':dark?'#313740':'#eef1f5'}))m.style.setProperty(k,v);
+                  document.body.style.background=dark?'#14181d':'#f4f5f7';tab(panel);
+                  for(const d of m.shadowRoot.querySelectorAll('details.block'))d.open=true;
+                  const buttons=[...m.shadowRoot.querySelectorAll('button')].filter(b=>b.getClientRects().length&&!b.closest('.popup'));
+                  const bad=buttons.filter(b=>{const r=box(b),style=getComputedStyle(b);
+                    return r.width>0&&(r.left<-1||r.right>innerWidth+1||parseFloat(style.borderTopLeftRadius)<Math.min(r.height,r.width)/2-1)
+                  }).map(b=>[b.textContent,b.getAttribute('aria-label'),box(b).right]);
+                  return bad.length?bad:{coarse:matchMedia('(pointer: coarse)').matches,overflow:q('ha-card').scrollWidth>innerWidth+1};
+                }""",[panel,dark])
+                assert result=={"coarse":True,"overflow":False},(width,height,panel,dark,result)
+    print("Coarse-pointer responsive page/button geometry checks passed")
+    touch.set_viewport_size({"width":320,"height":660})
+    dimensions=touch.evaluate("""()=>{
+      tab('appearance');let button=btn('Save as preset');
+      const s=getComputedStyle(button),p=getComputedStyle(button,'::before');
+      const visiblePadding=parseFloat(s.paddingTop)+parseFloat(s.borderTopWidth)-parseFloat(p.top);
+      const height=box(button).height;
+      return {visiblePadding,height,line:parseFloat(s.lineHeight),radius:parseFloat(s.borderTopLeftRadius)};
+    }""")
+    assert dimensions['visiblePadding']==5 and dimensions['height']>=44 and dimensions['line']==20,dimensions
+    print("Touch button visible padding:",dimensions)
+
     assert not errors,errors
     print("Browser checks passed")

@@ -1,5 +1,13 @@
 # Roadmap
 
+## 0.5.1 — Preview and mobile continuity
+
+Complete Companion App interface acceptance, then complete disposable-dashboard installation, backup and restoration testing. Verify the numbered Marketplace update without altering live dashboards.
+
+## Proposed — Multi-entity conditional button appearance
+
+After interface acceptance and dashboard protection testing, design a general-purpose conditional appearance system. A button can monitor multiple independent entities, with independently applied appearance properties (icon color, background color, icon, border, opacity and animation). For example, an unlocked lock can produce a red icon while an open door contact produces a yellow background; both effects should coexist. Use portable, installation-independent entity discovery and persistent identity. The rule editor, condition logic, precedence and conflict handling require separate owner approval; this feature is not implemented in 0.5.1.
+
 ## 0.5.0 — Dashboard protection and editor reliability
 
 Verify an upgrade on a disposable Home Assistant installation, including earlier backup import, native action targeting and account-scoped recovery after restart. Check pinned previews and the first edit after repeated foregrounding on the Companion App. Confirm the numbered Marketplace update separately from GitHub publication.

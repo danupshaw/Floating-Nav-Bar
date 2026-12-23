@@ -12,7 +12,7 @@ vm.runInContext(
       src.indexOf("function bindIdentity"),
       src.indexOf("async function registryEntries"),
     ) +
-    "\nglobalThis.api={resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings,previewClearance};",
+    "\nglobalThis.api={resolve,safeButton,DEFAULTS,bindIdentity,migrateSettings,screenClass,applySettingsSave,VisibilityController,buttonPlacement,scrollDelta,placementCSS,mergePresetSettings};",
   context,
 );
 const {
@@ -28,7 +28,6 @@ const {
   scrollDelta,
   placementCSS,
   mergePresetSettings,
-  previewClearance,
 } = context.api;
 assert.equal(resolve().items.length, 3);
 assert.equal(resolve({ profiles: { top: { offset: 72 } } }).offset, 72);
@@ -353,8 +352,6 @@ assert.equal(merged.buttons.d.name, "New");
 assert.equal(merged.appearance.width, 444);
 assert.equal(Object.keys(original.bars).length, 1);
 assert.throws(() => mergePresetSettings(original, []));
-assert.equal(previewClearance(95, true), 127);
-assert.equal(previewClearance(95, false), 0);
 
 const originalBar = {
   buttons: ["energy", "energy"],
